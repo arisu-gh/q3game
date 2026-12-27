@@ -656,9 +656,9 @@ static void AddEntities( void ) {
 		CalcEntityLerp( cent );
 		trap_S_UpdateEntityPosition( cent->currentState.number, cent->lerpOrigin );
 		if ( cent->currentState.eType == ET_PLAYER ) {
-			// don't draw our own fresh corpse around the camera
+			// don't draw our own corpse around the death camera
 			if ( ( cent->currentState.eFlags & EF_DEAD ) && cent->currentState.clientNum == cg.snap->ps.clientNum
-				&& cg.predicted.stats[STAT_HEALTH] <= 0 && cg.time - cent->currentState.time < 0 ) {
+				&& cg.predicted.stats[STAT_HEALTH] <= 0 ) {
 				continue;
 			}
 			Player( cent );

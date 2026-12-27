@@ -23,5 +23,5 @@ COMMON="src/shared/hl_weapons.c src/q3/bg_lib.c src/q3/q_math.c src/q3/q_shared.
 PMOVE="src/shared/bg_pmove.c src/shared/bg_slidemove.c src/shared/hl_bg.c"
 qvm qagame QAGAME src/q3/g_syscalls.asm src/game/g_main.c src/game/g_client.c src/game/g_combat.c src/game/g_bot.c $PMOVE $COMMON
 [ -f src/cgame/cg_main.c ] && qvm cgame CGAME src/q3/cg_syscalls.asm src/cgame/cg_main.c src/cgame/cg_view.c src/cgame/cg_hud.c $PMOVE $COMMON
-[ -f src/ui/ui_main.c ] && qvm ui UI src/q3/ui_syscalls.asm src/ui/ui_main.c $COMMON
+[ -f src/ui/ui_main.c ] && qvm ui UI src/q3/ui_syscalls.asm src/ui/ui_entry.c src/ui/ui_main.c $COMMON
 exit 0

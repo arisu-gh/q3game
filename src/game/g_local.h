@@ -4,9 +4,9 @@
 
 #define FRAMETIME		100
 #define HISTORY			32
-#define MAX_NODES		256
+#define MAX_NODES		640
 #define MAX_LINKS		10
-#define MAX_PATH		64
+#define MAX_PATH		96
 
 typedef struct gentity_s gentity_t;
 typedef struct gclient_s gclient_t;

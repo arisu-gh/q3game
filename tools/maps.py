@@ -1,0 +1,522 @@
+"""Maps built from axis aligned boxes, compiled straight to Quake III BSP (IBSP 46).
+
+Writes brushes and a BSP tree for collision, visible faces with baked lightmaps
+(sun shadows and ambient occlusion), a light grid for models, spawns and a bot nav graph.
+"""
+import math, os, struct
+import numpy as np
+
+SKY = 'textures/hl/sky'
+SUN = np.array((0.45, 0.3, 0.84)); SUN = SUN / np.linalg.norm(SUN)
+SUN_COL = np.array((1.00, 0.92, 0.78)) * 0.95
+SKY_COL = np.array((0.52, 0.60, 0.74)) * 0.78
+BOUNCE = np.array((0.16, 0.14, 0.12))
+LUXEL = 8.0
+PAGE = 128
+
+class Box:
+    def __init__(self, x0, y0, z0, x1, y1, z1, tex, clip=False):
+        self.mn = np.array((min(x0, x1), min(y0, y1), min(z0, z1)), float)
+        self.mx = np.array((max(x0, x1), max(y0, y1), max(z0, z1)), float)
+        self.tex = tex
+        self.clip = clip          # invisible player blocker
+        self.sky = tex == SKY
+
+class Map:
+    def __init__(self, name, half_x, half_y, floor_tex):
+        self.name, self.hx, self.hy = name, half_x, half_y
+        self.boxes, self.spawns, self.lights = [], [], []
+        self.box(-half_x, -half_y, -32, half_x, half_y, 0, floor_tex)
+
+    def box(self, x0, y0, z0, x1, y1, z1, tex, mirror=False, clip=False):
+        t = tex if tex.startswith('textures/') else 'textures/hl/' + tex
+        self.boxes.append(Box(x0, y0, z0, x1, y1, z1, t, clip))
+        if mirror:     # rotate 180 degrees so both teams get the same ground
+            self.boxes.append(Box(-x1, -y1, z0, -x0, -y0, z1, t, clip))
+
+    def spawn(self, x, y, angle, z=0, mirror=True):
+        self.spawns.append((x, y, z + 25, angle))
+        if mirror:
+            self.spawns.append((-x, -y, z + 25, (angle + 180) % 360))
+
+    def stairs(self, x, y, z_top, width, direction, tex='metal', mirror=False, z0=0):
+        """steps of 16 rising toward `direction`, ending at (x, y) at height z_top"""
+        n = int((z_top - z0) // 16)
+        dx, dy = {'+x': (1, 0), '-x': (-1, 0), '+y': (0, 1), '-y': (0, -1)}[direction]
+        for i in range(n):
+            h = z0 + 16 * (i + 1)
+            back = (n - i) * 24
+            ax, ay = x - dx * back, y - dy * back
+            bx, by = ax + dx * 24, ay + dy * 24
+            if dx:
+                self.box(ax, y - width / 2, z0, bx, y + width / 2, h, tex, mirror)
+            else:
+                self.box(x - width / 2, ay, z0, x + width / 2, by, h, tex, mirror)
+
+    def enclose(self, wall_tex, wall_h=208):
+        hx, hy, t = self.hx, self.hy, 32
+        for b in ((-hx - t, -hy - t, -32, hx + t, -hy, wall_h), (-hx - t, hy, -32, hx + t, hy + t, wall_h),
+                  (-hx - t, -hy, -32, -hx, hy, wall_h), (hx, -hy, -32, hx + t, hy, wall_h)):
+            self.box(*b, wall_tex)
+        for b in ((-hx - t, -hy - t, wall_h, hx + t, -hy, 768), (-hx - t, hy, wall_h, hx + t, hy + t, 768),
+                  (-hx - t, -hy, wall_h, -hx, hy, 768), (hx, -hy, wall_h, hx + t, hy, 768),
+                  (-hx - t, -hy - t, 768, hx + t, hy + t, 800)):
+            self.box(*b, SKY)
+
+# -------------------------------------------------------------------- lighting
+class Tracer:
+    def __init__(self, boxes):
+        solid = [b for b in boxes if not b.clip and not b.sky]
+        self.mn = np.array([b.mn for b in solid]); self.mx = np.array([b.mx for b in solid])
+
+    def blocked(self, origins, direction, maxdist, mn=None, mx=None):
+        """which rays from origins (N,3) along direction hit a box within maxdist"""
+        mn = self.mn if mn is None else mn; mx = self.mx if mx is None else mx
+        d = np.where(np.abs(direction) < 1e-6, 1e-6, direction)
+        inv = 1.0 / d
+        hit = np.zeros(len(origins), bool)
+        for k in range(0, len(mn), 24):
+            a = (mn[k:k + 24][None] - origins[:, None]) * inv
+            b = (mx[k:k + 24][None] - origins[:, None]) * inv
+            near = np.minimum(a, b).max(-1); far = np.maximum(a, b).min(-1)
+            hit |= ((near <= far) & (far > 0.05) & (near < maxdist)).any(1)
+        return hit
+
+    def shade(self, pts, normal):
+        """baked light at points with a common normal"""
+        n = len(pts)
+        o = pts + normal * 1.5
+        t = np.array((0, 0, 1.0)) if abs(normal[2]) < 0.9 else np.array((1.0, 0, 0))
+        a = np.cross(normal, t); a /= np.linalg.norm(a); b = np.cross(normal, a)
+        lo, hi = o.min(0) - 110, o.max(0) + 110
+        near = np.all((self.mx > lo) & (self.mn < hi), axis=1)
+        occ = np.zeros(n)
+        dirs = []
+        for elev, count, off in ((20, 6, 0.0), (52, 5, 0.6), (85, 1, 0.0)):
+            for i in range(count):
+                az = (i / count) * 2 * math.pi + off
+                e = math.radians(elev)
+                dirs.append(a * math.cos(az) * math.cos(e) + b * math.sin(az) * math.cos(e) + normal * math.sin(e))
+        if near.any():
+            for d in dirs:
+                occ += self.blocked(o, d, 100, self.mn[near], self.mx[near])
+        ao = 1 - occ / len(dirs) * 0.72
+        ndl = max(0.0, float(normal @ SUN))
+        sun = np.zeros(n)
+        if ndl > 0:
+            sun = (~self.blocked(o, SUN, 4000)) * ndl
+        sky = SKY_COL * (0.72 + 0.28 * max(-0.4, float(normal[2])))
+        col = (sky + BOUNCE) * ao[:, None] + SUN_COL * sun[:, None]
+        return col
+
+# -------------------------------------------------------------------- faces
+def subtract(rects, cut):
+    out = []
+    cu0, cv0, cu1, cv1 = cut
+    for u0, v0, u1, v1 in rects:
+        if cu0 >= u1 or cu1 <= u0 or cv0 >= v1 or cv1 <= v0:
+            out.append((u0, v0, u1, v1)); continue
+        if cu0 > u0: out.append((u0, v0, cu0, v1))
+        if cu1 < u1: out.append((cu1, v0, u1, v1))
+        a, b = max(u0, cu0), min(u1, cu1)
+        if cv0 > v0: out.append((a, v0, b, cv0))
+        if cv1 < v1: out.append((a, cv1, b, v1))
+    return out
+
+def visible_faces(boxes):
+    for i, b in enumerate(boxes):
+        if b.clip:
+            continue
+        for ax in range(3):
+            u, v = [(1, 2), (0, 2), (0, 1)][ax]
+            for s in (-1, 1):
+                plane = b.mx[ax] if s > 0 else b.mn[ax]
+                if ax == 2 and s < 0 and plane <= 0:
+                    continue          # underside of anything resting on the floor
+                rects = [(b.mn[u], b.mn[v], b.mx[u], b.mx[v])]
+                for j, o in enumerate(boxes):
+                    if i == j or o.clip:
+                        continue
+                    if s > 0:
+                        covers = (o.mn[ax] <= plane + 0.01 and o.mx[ax] > plane + 0.01) or (j < i and abs(o.mx[ax] - plane) < 0.01)
+                    else:
+                        covers = (o.mx[ax] >= plane - 0.01 and o.mn[ax] < plane - 0.01) or (j < i and abs(o.mn[ax] - plane) < 0.01)
+                    if covers:
+                        rects = subtract(rects, (o.mn[u], o.mn[v], o.mx[u], o.mx[v]))
+                for r in rects:
+                    if r[2] - r[0] < 0.5 or r[3] - r[1] < 0.5:
+                        continue
+                    # keep each face small enough for one lightmap block
+                    step = LUXEL * 62
+                    nu = max(1, math.ceil((r[2] - r[0]) / step)); nv = max(1, math.ceil((r[3] - r[1]) / step))
+                    for iu in range(nu):
+                        for iv in range(nv):
+                            yield (b, ax, s, plane, u, v,
+                                   r[0] + (r[2] - r[0]) * iu / nu, r[1] + (r[3] - r[1]) * iv / nv,
+                                   r[0] + (r[2] - r[0]) * (iu + 1) / nu, r[1] + (r[3] - r[1]) * (iv + 1) / nv)
+
+class Atlas:
+    def __init__(self):
+        self.pages = []; self.x = self.y = self.h = 0
+
+    def alloc(self, w, h):
+        if not self.pages or self.x + w > PAGE:
+            self.x = 0; self.y += self.h; self.h = 0
+        if not self.pages or self.y + h > PAGE:
+            self.pages.append(np.zeros((PAGE, PAGE, 3), np.uint8)); self.x = self.y = self.h = 0
+        at = (len(self.pages) - 1, self.x, self.y)
+        self.x += w; self.h = max(self.h, h)
+        return at
+
+def tonemap(c):
+    return np.clip(c * 205, 0, 255).astype(np.uint8)
+
+# -------------------------------------------------------------------- navigation
+def build_nav(m, spacing=112):
+    boxes = [b for b in m.boxes if not b.sky]
+    mn = np.array([b.mn for b in boxes]); mx = np.array([b.mx for b in boxes])
+
+    def footprint(x, y, r=15.0):
+        return (mn[:, 0] < x + r) & (mx[:, 0] > x - r) & (mn[:, 1] < y + r) & (mx[:, 1] > y - r)
+
+    def clear(x, y, z):               # z is feet height
+        f = footprint(x, y)
+        return not np.any(f & (mn[:, 2] < z + 56) & (mx[:, 2] > z + 0.5))
+
+    def floor_under(x, y, z):
+        f = footprint(x, y) & (mx[:, 2] <= z + 18.5)
+        return mx[f, 2].max() if f.any() else -1e9
+
+    def walk(a, b):
+        dist = math.hypot(b[0] - a[0], b[1] - a[1])
+        steps = max(1, int(dist / 8))
+        z = a[2]
+        for i in range(1, steps + 1):
+            x = a[0] + (b[0] - a[0]) * i / steps; y = a[1] + (b[1] - a[1]) * i / steps
+            nz = floor_under(x, y, z)
+            if nz < -1e8 or z - nz > 150 or not clear(x, y, nz):
+                return False
+            z = nz
+        return abs(z - b[2]) < 8
+
+    nodes = []
+    for x in np.arange(-m.hx + 40, m.hx - 30, spacing):
+        for y in np.arange(-m.hy + 40, m.hy - 30, spacing):
+            heights = {0.0}
+            f = footprint(x, y, 2)
+            heights |= {float(h) for h in mx[f, 2] if h < 200}
+            for z in sorted(heights):
+                if abs(floor_under(x, y, z) - z) < 0.5 and clear(x, y, z):
+                    nodes.append((float(x), float(y), float(z)))
+    links = [[] for _ in nodes]
+    for i, a in enumerate(nodes):
+        near = sorted((math.hypot(b[0] - a[0], b[1] - a[1]), j) for j, b in enumerate(nodes)
+                      if j != i and abs(b[0] - a[0]) <= spacing and abs(b[1] - a[1]) <= spacing)
+        for _, j in near:
+            if len(links[i]) < 10 and walk(a, nodes[j]):
+                links[i].append(j)
+    # keep only what is reachable from the first spawn and can get back
+    def reach(start, graph):
+        seen = {start}; stack = [start]
+        while stack:
+            for j in graph[stack.pop()]:
+                if j not in seen:
+                    seen.add(j); stack.append(j)
+        return seen
+    rev = [[] for _ in nodes]
+    for i, l in enumerate(links):
+        for j in l:
+            rev[j].append(i)
+    sx, sy = m.spawns[0][0], m.spawns[0][1]
+    start = min(range(len(nodes)), key=lambda i: math.hypot(nodes[i][0] - sx, nodes[i][1] - sy) + nodes[i][2] * 10)
+    keep = sorted(reach(start, links) & reach(start, rev))
+    remap = {old: new for new, old in enumerate(keep)}
+    return [nodes[i] for i in keep], [[remap[j] for j in links[i] if j in remap] for i in keep]
+
+# -------------------------------------------------------------------- BSP
+def compile_map(m, outpath):
+    boxes = m.boxes
+    shaders, shader_ix = [], {}
+    def shader(name, surf=0, cont=1):
+        key = (name, surf, cont)
+        if key not in shader_ix:
+            shader_ix[key] = len(shaders)
+            shaders.append(struct.pack('<64sii', name.encode(), surf, cont))
+        return shader_ix[key]
+    def box_shader(b):
+        if b.clip:
+            return shader('textures/common/clip', 0x80 | 0x20 | 0x10, 0x10000)
+        if b.sky:
+            return shader(SKY, 0x4 | 0x10 | 0x20 | 0x400, 1)
+        return shader(b.tex, 0x1000 if b.tex.endswith(('metal', 'container_red', 'container_blue', 'container_green', 'container_grey', 'container_yellow')) else 0, 1)
+
+    planes, plane_ix = [], {}
+    def plane(n, d):
+        key = (tuple(n), d)
+        if key not in plane_ix:
+            # planes come in opposite pairs, the positive facing one first
+            pos = tuple(n) if sum(n) > 0 else tuple(-x for x in n)
+            pd = d if sum(n) > 0 else -d
+            plane_ix[(pos, pd)] = len(planes); planes.append((pos, pd))
+            neg = tuple(-x for x in pos)
+            plane_ix[(neg, -pd)] = len(planes); planes.append((neg, -pd))
+        return plane_ix[key]
+
+    brushes, sides = [], []
+    for b in boxes:
+        sh = box_shader(b)
+        first = len(sides)
+        for ax in range(3):
+            lo = [0, 0, 0]; lo[ax] = -1; hi = [0, 0, 0]; hi[ax] = 1
+            sides.append(struct.pack('<ii', plane(lo, -b.mn[ax]), sh))
+            sides.append(struct.pack('<ii', plane(hi, b.mx[ax]), sh))
+        brushes.append(struct.pack('<iii', first, 6, sh))
+
+    # ---- surfaces and lightmaps
+    tracer = Tracer(boxes)
+    atlas = Atlas()
+    verts, indexes, surfs, surf_bounds = [], [], [], []
+    nverts = 0
+    for (b, ax, s, pl, u, v, u0, v0, u1, v1) in visible_faces(boxes):
+        normal = np.zeros(3); normal[ax] = s
+        def pt(a, c):
+            p = np.zeros(3); p[ax] = pl; p[u] = a; p[v] = c
+            return p
+        corners = [pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)]
+        cr = np.cross(corners[1] - corners[0], corners[2] - corners[0])
+        order = [0, 1, 2, 0, 2, 3]
+        if cr @ normal > 0:           # front faces are clockwise
+            order = [0, 2, 1, 0, 3, 2]
+        lm = (-1, 0, 0, 0, 0)
+        lmst = [(0, 0)] * 4
+        if not b.sky:
+            w = max(2, int(math.ceil((u1 - u0) / LUXEL)) + 1); h = max(2, int(math.ceil((v1 - v0) / LUXEL)) + 1)
+            page, lx, ly = atlas.alloc(w, h)
+            us = np.linspace(u0, u1, w); vs = np.linspace(v0, v1, h)
+            us[0] += 0.6; us[-1] -= 0.6; vs[0] += 0.6; vs[-1] -= 0.6   # stay out of neighbours
+            gu, gv = np.meshgrid(us, vs)
+            pts = np.zeros((w * h, 3)); pts[:, ax] = pl; pts[:, u] = gu.ravel(); pts[:, v] = gv.ravel()
+            atlas.pages[page][ly:ly + h, lx:lx + w] = tonemap(tracer.shade(pts, normal)).reshape(h, w, 3)
+            lm = (page, lx, ly, w, h)
+            lmst = [((lx + 0.5) / PAGE, (ly + 0.5) / PAGE), ((lx + w - 0.5) / PAGE, (ly + 0.5) / PAGE),
+                    ((lx + w - 0.5) / PAGE, (ly + h - 0.5) / PAGE), ((lx + 0.5) / PAGE, (ly + h - 0.5) / PAGE)]
+        for k, p in enumerate(corners):
+            st = (p[u] / 128.0, -p[v] / 128.0) if ax < 2 else (p[0] / 128.0, -p[1] / 128.0)
+            verts.append(struct.pack('<3f2f2f3f4B', *p, *st, *lmst[k], *normal, 255, 255, 255, 255))
+        vecs = [0.0] * 9; vecs[6:9] = normal
+        surfs.append(struct.pack('<12i3f9f2i', box_shader(b), -1, 1, nverts, 4, len(indexes), 6,
+                                 lm[0], lm[1], lm[2], lm[3], lm[4], *corners[0], *vecs, 0, 0))
+        indexes.extend(order)
+        nverts += 4
+        cs = np.array(corners)
+        surf_bounds.append((cs.min(0), cs.max(0)))
+
+    # ---- tree
+    mn = np.array([b.mn for b in boxes]); mx = np.array([b.mx for b in boxes])
+    sb0 = np.array([a for a, _ in surf_bounds]); sb1 = np.array([c for _, c in surf_bounds])
+    nodes, leafs, leafsurfaces, leafbrushes = [], [], [], []
+
+    def add_leaf(lo, hi):
+        touching = np.nonzero(np.all((mn < hi - 0.01) & (mx > lo + 0.01), axis=1))[0]
+        solid = any(not boxes[i].clip and np.all(mn[i] <= lo + 0.01) and np.all(mx[i] >= hi - 0.01) for i in touching)
+        brush_ids = np.nonzero(np.all((mn <= hi + 0.01) & (mx >= lo - 0.01), axis=1))[0]
+        surf_ids = [] if solid else np.nonzero(np.all((sb0 <= hi + 0.1) & (sb1 >= lo - 0.1), axis=1))[0]
+        leafs.append(struct.pack('<12i', -1 if solid else 0, -1 if solid else 0,
+                                 *(int(x) for x in np.floor(lo)), *(int(x) for x in np.ceil(hi)),
+                                 len(leafsurfaces), len(surf_ids), len(leafbrushes), len(brush_ids)))
+        leafsurfaces.extend(int(i) for i in surf_ids)
+        leafbrushes.extend(int(i) for i in brush_ids)
+        return -len(leafs)
+
+    def split(lo, hi, cand):
+        cand = cand[np.all((mn[cand] < hi - 0.01) & (mx[cand] > lo + 0.01), axis=1)]
+        best = None
+        for ax in range(3):
+            planes_ax = np.concatenate((mn[cand, ax], mx[cand, ax]))
+            planes_ax = np.unique(planes_ax[(planes_ax > lo[ax] + 0.01) & (planes_ax < hi[ax] - 0.01)])
+            for d in planes_ax:
+                front = np.sum(mx[cand, ax] > d + 0.01); back = np.sum(mn[cand, ax] < d - 0.01)
+                score = max(front, back) * 2 + (front + back) + abs(d - (lo[ax] + hi[ax]) / 2) / 4000
+                if best is None or score < best[0]:
+                    best = (score, ax, d)
+        if best is None:
+            return add_leaf(lo, hi)
+        _, ax, d = best
+        idx = len(nodes); nodes.append(None)
+        n = [0, 0, 0]; n[ax] = 1
+        flo = lo.copy(); flo[ax] = d
+        bhi = hi.copy(); bhi[ax] = d
+        front = split(flo, hi, cand)
+        back = split(lo, bhi, cand)
+        nodes[idx] = struct.pack('<9i', plane(n, float(d)), front, back,
+                                 *(int(x) for x in np.floor(lo)), *(int(x) for x in np.ceil(hi)))
+        return idx
+
+    wmin = mn.min(0); wmax = mx.max(0)
+    split(wmin - 16, wmax + 16, np.arange(len(boxes)))
+
+    # ---- light grid for models
+    size = np.array((64.0, 64.0, 128.0))
+    origin = size * np.ceil(wmin / size)
+    bounds = (np.floor(wmax / size) - np.ceil(wmin / size)).astype(int) + 1
+    gz, gy, gx = np.meshgrid(*(np.arange(bounds[i]) for i in (2, 1, 0)), indexing='ij')
+    pts = origin + np.stack((gx.ravel(), gy.ravel(), gz.ravel()), 1) * size
+    inside = np.zeros(len(pts), bool)
+    for b in boxes:
+        if not b.clip:
+            inside |= np.all((pts > b.mn - 0.1) & (pts < b.mx + 0.1), axis=1)
+    pts2 = pts.copy(); pts2[inside, 2] += 40
+    sunny = ~tracer.blocked(pts2, SUN, 4000)
+    lat = int(round(math.acos(SUN[2]) * 255 / (2 * math.pi))) & 255
+    lng = int(round(math.atan2(SUN[1], SUN[0]) * 255 / (2 * math.pi))) & 255
+    amb = tonemap(SKY_COL * 0.75 + BOUNCE)
+    grid = bytearray()
+    for i in range(len(pts)):
+        direct = tonemap(SUN_COL * (0.85 if sunny[i] else 0.12))
+        grid += bytes((*amb, *direct, lat, lng))
+
+    # ---- entities
+    nav, links = build_nav(m)
+    ents = ['{\n"classname" "worldspawn"\n"message" "%s"\n}\n' % m.name]
+    for x, y, z, a in m.spawns:
+        ents.append('{\n"classname" "info_player_deathmatch"\n"origin" "%d %d %d"\n"angle" "%d"\n}\n' % (x, y, z, a))
+    for (x, y, z), l in zip(nav, links):
+        ents.append('{\n"classname" "hl_node"\n"origin" "%d %d %d"\n"links" "%s"\n}\n' % (x, y, z + 25, ' '.join(map(str, l))))
+    ent = ''.join(ents).encode() + b'\0'
+
+    model = struct.pack('<6f4i', *wmin, *wmax, 0, len(surfs), 0, len(brushes))
+    lumps = [ent, b''.join(shaders), b''.join(struct.pack('<4f', *n, d) for n, d in planes), b''.join(nodes),
+             b''.join(leafs), struct.pack('<%di' % len(leafsurfaces), *leafsurfaces),
+             struct.pack('<%di' % len(leafbrushes), *leafbrushes), model, b''.join(brushes), b''.join(sides),
+             b''.join(verts), struct.pack('<%di' % len(indexes), *indexes), b'', b''.join(surfs),
+             b''.join(p.tobytes() for p in atlas.pages), bytes(grid), struct.pack('<2i', 1, 4) + b'\xff' * 4]
+    head = struct.pack('<4si', b'IBSP', 46)
+    offset = 8 + 17 * 8
+    table = b''; body = b''
+    for l in lumps:
+        table += struct.pack('<2i', offset + len(body), len(l))
+        body += l + b'\0' * (-len(l) % 4)
+    open(outpath, 'wb').write(head + table + body)
+    print('%s: %d boxes, %d faces, %d nodes, %d leafs, %d lightmaps, %d nav nodes' %
+          (m.name, len(boxes), len(surfs), len(nodes), len(leafs), len(atlas.pages), len(nav)))
+
+# -------------------------------------------------------------------- the maps
+def container(m, x, y, along, color, z=0, mirror=True):
+    l, w, h = 256, 104, 112
+    sx, sy = (l, w) if along == 'x' else (w, l)
+    m.box(x - sx / 2, y - sy / 2, z, x + sx / 2, y + sy / 2, z + h, 'container_' + color, mirror)
+
+def crate(m, x, y, s=40, z=0, mirror=True):
+    m.box(x - s / 2, y - s / 2, z, x + s / 2, y + s / 2, z + s, 'crate', mirror)
+
+def depot():
+    m = Map('depot', 1280, 960, 'asphalt')
+    m.enclose('plaster')
+    # centre: an open sided loading platform with cover
+    m.box(-176, -112, 0, 176, 112, 48, 'metal')
+    m.stairs(-176, 0, 48, 96, '+x', 'hazard', mirror=True)
+    for x, y in ((-168, -104), (152, -104), (-168, 88), (152, 88)):
+        m.box(x, y, 48, x + 16, y + 16, 168, 'trim')
+    m.box(-184, -120, 168, 184, 120, 184, 'roof')
+    crate(m, -64, 56, 40, 48)
+    m.box(-8, -112, 48, 8, -24, 92, 'sandbag', True)
+    # container lanes (every piece is mirrored through the centre)
+    container(m, -520, 360, 'x', 'red')
+    container(m, -130, 420, 'x', 'blue')
+    container(m, 330, 330, 'y', 'green')
+    container(m, -560, -20, 'y', 'blue')
+    container(m, -360, -420, 'x', 'yellow')
+    container(m, -900, 250, 'y', 'grey')
+    container(m, -860, -360, 'x', 'green')
+    container(m, 90, -640, 'x', 'red')
+    container(m, -560, -660, 'y', 'grey')
+    container(m, -560, -660, 'y', 'red', 112)
+    container(m, 620, -520, 'x', 'blue')
+    container(m, 1010, 110, 'x', 'yellow')
+    container(m, -150, 760, 'x', 'grey')
+    # climbable stacks and low cover
+    for c in ((-360, 368, 40), (-262, -340, 40), (-304, -356, 24), (480, -640, 48), (-720, 360, 40),
+              (-1040, -80, 48), (-1040, -30, 40), (-330, 210, 40), (760, 620, 48), (806, 620, 32),
+              (300, 700, 40), (-640, 720, 48), (-592, 724, 32)):
+        crate(m, c[0], c[1], c[2])
+    for b in ((-800, -140, -760, 20), (-310, -70, -270, 90), (-120, 230, 40, 262), (500, 130, 532, 290),
+              (-1000, 560, -860, 592), (120, -350, 280, -318)):
+        m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    m.box(-1090, 130, 0, -1060, 280, 96, 'brick', True)
+    m.box(-430, 640, 0, -398, 840, 96, 'brick', True)
+    # corner catwalk with stairs
+    m.box(-1280, 700, 112, -900, 960, 128, 'metal', True)
+    m.stairs(-900, 752, 128, 96, '-x', 'metal', mirror=True)
+    for px, py in ((-920, 700), (-1280, 700), (-920, 944)):
+        m.box(px, py, 0, px + 20, py + 16, 112, 'trim', True)
+    m.box(-1184, 700, 128, -900, 708, 164, 'hazard', True)
+    for y, a in ((-800, 45), (-560, 20), (-200, 0), (120, 0), (440, 0), (880, -30)):
+        m.spawn(-1190, y, a)
+    m.spawn(-700, -860, 60); m.spawn(-250, 880, -60)
+    return m
+
+def house(m, x0, y0, x1, y1, tex, doors, h=128, mirror=True):
+    """walls with door gaps; doors = {'n': offset, ...}; windows on the other sides"""
+    t = 16
+    for side in 'nsew':
+        horiz = side in 'ns'
+        a0, a1 = (x0, x1) if horiz else (y0 + t, y1 - t)
+        fixed = {'n': (y1 - t, y1), 's': (y0, y0 + t), 'e': (x1 - t, x1), 'w': (x0, x0 + t)}[side]
+        def seg(p, q, z0, z1):
+            if q - p < 1:
+                return
+            if horiz:
+                m.box(p, fixed[0], z0, q, fixed[1], z1, tex, mirror)
+            else:
+                m.box(fixed[0], p, z0, fixed[1], q, z1, tex, mirror)
+        mid = (a0 + a1) / 2
+        if side in doors:
+            d = mid + doors[side]
+            seg(a0, d - 40, 0, h); seg(d + 40, a1, 0, h); seg(d - 40, d + 40, 96, h)
+        else:
+            seg(a0, mid - 56, 0, h); seg(mid + 56, a1, 0, h)
+            seg(mid - 56, mid + 56, 0, 40); seg(mid - 56, mid + 56, 80, h)
+
+def outpost():
+    m = Map('outpost', 1216, 1216, 'dirt')
+    m.enclose('brick')
+    # two large houses with walkable roofs
+    house(m, -880, 240, -400, 640, 'plaster', {'s': -100, 'e': 0, 'n': 120})
+    m.box(-880, 240, 128, -400, 640, 144, 'roof', True)
+    m.stairs(-400, 560, 144, 80, '-x', 'concrete', mirror=True)
+    for b in ((-880, 240, -400, 252), (-880, 628, -400, 640), (-880, 252, -868, 628)):
+        m.box(b[0], b[1], 144, b[2], b[3], 180, 'plaster', True)
+    m.box(-412, 252, 144, -400, 512, 180, 'plaster', True)
+    crate(m, -700, 500, 40)
+    crate(m, -800, 330, 48)
+    # two smaller huts
+    house(m, 440, 500, 760, 780, 'plaster', {'s': 0, 'w': 40})
+    m.box(440, 500, 128, 760, 780, 144, 'roof', True)
+    # courtyard: a broken wall ring around a raised well
+    m.box(-72, -72, 0, 72, 72, 40, 'concrete')
+    m.box(-24, -24, 40, 24, 24, 104, 'brick')
+    for b in ((-320, -40, -296, 200), (-240, 280, -40, 304), (80, 200, 104, 360), (-200, -300, -40, -276)):
+        m.box(b[0], b[1], 0, b[2], b[3], 72, 'brick', True)
+    for b in ((-160, 120, -40, 148), (170, -80, 198, 80)):
+        m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    # perimeter cover
+    container(m, -940, -120, 'y', 'green')
+    container(m, -160, 880, 'x', 'grey')
+    container(m, 300, 960, 'y', 'yellow')
+    container(m, -640, 960, 'x', 'red')
+    container(m, 880, 180, 'x', 'blue')
+    for c in ((-620, 40, 48), (-572, 40, 32), (-300, 560, 40), (260, 560, 48), (820, 640, 40),
+              (868, 640, 32), (-1100, 520, 40), (-520, -200, 40), (120, 1090, 40), (960, -40, 48)):
+        crate(m, c[0], c[1], c[2])
+    for b in ((-800, 100, -660, 130), (600, 300, 632, 420), (-60, 640, 100, 668), (-1020, 800, -900, 830)):
+        m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    for x, y, a in ((-1120, -600, 20), (-1120, -200, 0), (-1120, 200, 0), (-1120, 800, -20), (-850, 1100, -70),
+                    (-250, 1100, -90), (500, 1100, -90), (-640, 440, -90)):
+        m.spawn(x, y, a)
+    return m
+
+def build(root):
+    os.makedirs(os.path.join(root, 'maps'), exist_ok=True)
+    for fn in (depot, outpost):
+        m = fn()
+        compile_map(m, os.path.join(root, 'maps', m.name + '.bsp'))

@@ -419,6 +419,12 @@ void G_BotThink( gentity_t *ent ) {
 		cmd->buttons |= BUTTON_SPRINT;
 	}
 
+	if ( trap_Cvar_VariableIntegerValue( "hl_botdebug" ) && level.framenum % 100 == ent - g_entities ) {
+		G_Printf( "bot %i pos %i %i %i tgt %i fight %i path %i/%i fwd %i side %i weap %i ammo %i hp %i\n", (int)( ent - g_entities ),
+			(int)ps->origin[0], (int)ps->origin[1], (int)ps->origin[2], bs->target, fighting, bs->pathPos, bs->pathLen,
+			cmd->forwardmove, cmd->rightmove, ps->weapon, ps->ammo[ps->weapon], ps->stats[STAT_HEALTH] );
+	}
+
 	// ---- unstick ----
 	if ( level.time > bs->stuckTime ) {
 		vec3_t	d;

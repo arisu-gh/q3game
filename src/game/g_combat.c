@@ -19,6 +19,8 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	ev->s.otherEntityNum2 = killer;
 	ev->r.svFlags = SVF_BROADCAST;
 
+	G_Printf( "Kill: %s -> %s (mod %i)\n", killer == ENTITYNUM_WORLD ? "world" : attacker->client->name, self->client->name, mod );
+
 	points = 1;
 	if ( killer == ENTITYNUM_WORLD || attacker == self ) {
 		points = -1;

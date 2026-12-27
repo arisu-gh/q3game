@@ -56,7 +56,7 @@ static void SetMenu( int m );
 static qboolean UI_ConsoleCommand( void );
 static void DrawConnect( void );
 
-Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1 ) {
+int UI_Main( int command, int arg0, int arg1 ) {
 	switch ( command ) {
 	case UI_GETAPIVERSION:
 		return UI_API_VERSION;
