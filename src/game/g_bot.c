@@ -1,0 +1,443 @@
+// Waypoint based combat bots. The map carries the navigation graph.
+#include "g_local.h"
+
+static const char *botNames[] = {
+	"Vasquez", "Kowalski", "Okafor", "Reyes", "Novak", "Haddad", "Larsen", "Mbeki",
+	"Ito", "Ferreira", "Quinn", "Sato", "Dragan", "Holt", "Amari", "Petrov"
+};
+
+static void AddBot( void ) {
+	int			num, i, j;
+	char		userinfo[MAX_INFO_STRING];
+	const char	*name;
+
+	num = trap_BotAllocateClient();
+	if ( num < 0 ) {
+		return;
+	}
+	name = "Bot";
+	for ( i = 0 ; i < 16 ; i++ ) {
+		name = botNames[( num + i ) % 16];
+		for ( j = 0 ; j < g_maxclients.integer ; j++ ) {
+			if ( g_clients[j].connected && !Q_stricmp( g_clients[j].name, name ) ) {
+				break;
+			}
+		}
+		if ( j == g_maxclients.integer ) {
+			break;
+		}
+	}
+	userinfo[0] = 0;
+	Info_SetValueForKey( userinfo, "name", name );
+	Info_SetValueForKey( userinfo, "rate", "25000" );
+	Info_SetValueForKey( userinfo, "snaps", "20" );
+	trap_SetUserinfo( num, userinfo );
+	g_entities[num].r.svFlags |= SVF_BOT;
+	ClientConnect( num, qtrue, qtrue );
+	ClientBegin( num );
+}
+
+// keeps the number of bots matched to hl_bots, and teams even
+void G_CheckBots( void ) {
+	int		i, bots, humans, want, red, blue, victim, big;
+
+	bots = humans = red = blue = 0;
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( !g_clients[i].connected ) {
+			continue;
+		}
+		if ( g_clients[i].isBot ) {
+			bots++;
+		} else {
+			humans++;
+		}
+		if ( g_clients[i].team == TEAM_RED ) {
+			red++;
+		}
+		if ( g_clients[i].team == TEAM_BLUE ) {
+			blue++;
+		}
+	}
+	want = g_bots.integer;
+	if ( want > g_maxclients.integer - humans - 1 ) {
+		want = g_maxclients.integer - humans - 1;
+	}
+	if ( want < 0 ) {
+		want = 0;
+	}
+	// wait for the first human on a listen server
+	if ( !humans && !trap_Cvar_VariableIntegerValue( "dedicated" ) ) {
+		return;
+	}
+	if ( bots < want ) {
+		AddBot();
+		level.nextBotCheck = level.time + 100;
+		return;
+	}
+
+	big = red > blue + 1 ? TEAM_RED : blue > red + 1 ? TEAM_BLUE : TEAM_FREE;
+	victim = -1;
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( g_clients[i].connected && g_clients[i].isBot
+			&& ( big == TEAM_FREE || g_clients[i].team == big ) ) {
+			victim = i;
+		}
+	}
+	if ( victim < 0 ) {
+		return;
+	}
+	if ( bots > want ) {
+		trap_DropClient( victim, "was removed" );
+	} else if ( big != TEAM_FREE && g_clients[victim].ps.stats[STAT_HEALTH] <= 0 ) {
+		SetTeam( &g_entities[victim], big == TEAM_RED ? TEAM_BLUE : TEAM_RED );
+	}
+}
+
+static qboolean Visible( vec3_t from, gentity_t *target, vec3_t spot ) {
+	trace_t	tr;
+
+	VectorCopy( target->client->ps.origin, spot );
+	spot[2] += 8;
+	trap_Trace( &tr, from, NULL, NULL, spot, ENTITYNUM_NONE, MASK_SOLID );
+	if ( tr.fraction == 1.0f ) {
+		return qtrue;
+	}
+	spot[2] += 18;		// head over cover
+	trap_Trace( &tr, from, NULL, NULL, spot, ENTITYNUM_NONE, MASK_SOLID );
+	return tr.fraction == 1.0f;
+}
+
+static int NearestNode( vec3_t pos ) {
+	int		i, best;
+	float	d, bestD;
+	vec3_t	delta, a, b;
+	trace_t	tr;
+
+	best = 0;
+	bestD = 1e9;
+	for ( i = 0 ; i < level.numNodes ; i++ ) {
+		VectorSubtract( level.nodeOrigin[i], pos, delta );
+		delta[2] *= 4;
+		d = VectorLengthSquared( delta );
+		if ( d >= bestD ) {
+			continue;
+		}
+		VectorCopy( pos, a );
+		VectorCopy( level.nodeOrigin[i], b );
+		trap_Trace( &tr, a, NULL, NULL, b, ENTITYNUM_NONE, MASK_PLAYERSOLID & ~CONTENTS_BODY );
+		if ( tr.fraction < 1.0f && d > 64 * 64 ) {
+			continue;
+		}
+		best = i;
+		bestD = d;
+	}
+	return best;
+}
+
+// breadth first search, returns the path from start toward goal
+static void FindPath( botState_t *bs, int start, int goal ) {
+	static int	from[MAX_NODES], queue[MAX_NODES], rev[MAX_NODES];
+	int			head, tail, n, i, m, len;
+
+	for ( i = 0 ; i < level.numNodes ; i++ ) {
+		from[i] = -1;
+	}
+	head = tail = 0;
+	queue[tail++] = start;
+	from[start] = start;
+	while ( head < tail ) {
+		n = queue[head++];
+		if ( n == goal ) {
+			break;
+		}
+		for ( i = 0 ; i < level.nodeNumLinks[n] ; i++ ) {
+			// vary the order so bots do not all take one route
+			m = level.nodeLinks[n][( i + start ) % level.nodeNumLinks[n]];
+			if ( m >= 0 && m < level.numNodes && from[m] < 0 ) {
+				from[m] = n;
+				queue[tail++] = m;
+			}
+		}
+	}
+	bs->pathPos = 0;
+	bs->pathLen = 0;
+	if ( from[goal] < 0 ) {
+		return;
+	}
+	len = 0;
+	for ( n = goal ; n != start && len < MAX_NODES ; n = from[n] ) {
+		rev[len++] = n;
+	}
+	rev[len++] = start;
+	for ( i = len - 1 ; i >= 0 && bs->pathLen < MAX_PATH ; i-- ) {
+		bs->path[bs->pathLen++] = rev[i];
+	}
+}
+
+static float TurnToward( float current, float target, float maxStep ) {
+	float	d;
+
+	d = AngleNormalize180( target - current );
+	if ( d > maxStep ) {
+		d = maxStep;
+	} else if ( d < -maxStep ) {
+		d = -maxStep;
+	}
+	return AngleNormalize180( current + d );
+}
+
+static void FindTarget( gentity_t *ent, botState_t *bs, vec3_t eye, int skill ) {
+	int			i, best;
+	float		d, bestD, yaw;
+	gentity_t	*o;
+	vec3_t		dir, angles, spot;
+
+	best = -1;
+	bestD = 1e9;
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		o = &g_entities[i];
+		if ( o == ent || !o->inuse || o->health <= 0 || o->client->team == TEAM_SPECTATOR || G_OnSameTeam( ent, o ) ) {
+			continue;
+		}
+		VectorSubtract( o->client->ps.origin, eye, dir );
+		d = VectorLength( dir );
+		if ( i == bs->target ) {
+			d *= 0.6f;		// stick with the current fight
+		}
+		if ( d >= bestD ) {
+			continue;
+		}
+		vectoangles( dir, angles );
+		yaw = fabs( AngleNormalize180( angles[YAW] - bs->yaw ) );
+		if ( i != bs->target && d > 220 && yaw > 45 + skill * 15 ) {
+			continue;
+		}
+		if ( !Visible( eye, o, spot ) ) {
+			continue;
+		}
+		best = i;
+		bestD = d;
+	}
+	if ( best >= 0 ) {
+		if ( best != bs->target || level.time - bs->lastSeen > 1200 ) {
+			bs->seenTime = level.time;
+		}
+		bs->target = best;
+		bs->lastSeen = level.time;
+		VectorCopy( g_clients[best].ps.origin, bs->lastPos );
+	}
+}
+
+void G_BotThink( gentity_t *ent ) {
+	gclient_t			*cl;
+	botState_t			*bs;
+	usercmd_t			*cmd;
+	playerState_t		*ps;
+	gentity_t			*enemy;
+	const weaponDef_t	*w;
+	vec3_t				eye, dir, angles, spot, move;
+	float				dist, wantYaw, wantPitch, turn, errScale, fwd, side, len;
+	int					skill, msec, reserve;
+	qboolean			fighting, visible;
+
+	cl = ent->client;
+	bs = &cl->bot;
+	ps = &cl->ps;
+	cmd = &cl->cmd;
+	skill = g_botSkill.integer < 1 ? 1 : g_botSkill.integer > 3 ? 3 : g_botSkill.integer;
+	msec = level.time - level.previousTime;
+
+	memset( cmd, 0, sizeof( *cmd ) );
+	cmd->serverTime = level.time;
+	cmd->weapon = ps->weapon;
+
+	if ( ps->stats[STAT_HEALTH] <= 0 || level.intermission ) {
+		return;		// auto respawn handles the rest
+	}
+
+	VectorCopy( ps->origin, eye );
+	eye[2] += ps->viewheight;
+	FindTarget( ent, bs, eye, skill );
+
+	enemy = NULL;
+	visible = qfalse;
+	dist = 0;
+	if ( bs->target >= 0 ) {
+		enemy = &g_entities[bs->target];
+		if ( !enemy->inuse || enemy->health <= 0 || G_OnSameTeam( ent, enemy ) || level.time - bs->lastSeen > 5000 ) {
+			bs->target = -1;
+			enemy = NULL;
+		} else {
+			visible = bs->lastSeen == level.time && Visible( eye, enemy, spot );
+		}
+	}
+	fighting = enemy && visible;
+
+	// ---- weapon choice ----
+	cmd->weapon = ps->stats[STAT_PRIMARY];
+	reserve = ps->stats[STAT_RESERVE_PRI];
+	if ( !ps->ammo[cmd->weapon] && ( fighting || !reserve ) ) {
+		cmd->weapon = ps->stats[STAT_SECONDARY];
+		if ( !ps->ammo[cmd->weapon] && !ps->stats[STAT_RESERVE_SEC] ) {
+			cmd->weapon = WP_KNIFE;
+		}
+	}
+	w = &bg_weapons[ps->weapon];
+
+	// ---- navigation ----
+	VectorClear( move );
+	if ( level.numNodes && !( fighting && dist < 0 ) ) {
+		if ( bs->pathPos >= bs->pathLen || level.time > bs->nextPath ) {
+			int		start, goal;
+
+			start = NearestNode( ps->origin );
+			if ( enemy ) {
+				goal = NearestNode( bs->lastPos );
+			} else {
+				goal = rand() % level.numNodes;
+				// hunt: often head for where an opponent actually is
+				if ( random() < 0.25f * skill ) {
+					int		k = rand() % g_maxclients.integer;
+
+					if ( g_entities[k].inuse && &g_entities[k] != ent && g_entities[k].health > 0
+						&& !G_OnSameTeam( ent, &g_entities[k] ) ) {
+						goal = NearestNode( g_clients[k].ps.origin );
+					}
+				}
+			}
+			FindPath( bs, start, goal );
+			bs->nextPath = level.time + ( enemy ? 1500 : 9000 );
+		}
+		if ( bs->pathPos < bs->pathLen ) {
+			VectorSubtract( level.nodeOrigin[bs->path[bs->pathPos]], ps->origin, move );
+			if ( move[0] * move[0] + move[1] * move[1] < 40 * 40 && fabs( move[2] ) < 48 ) {
+				bs->pathPos++;
+			}
+			move[2] = 0;
+			VectorNormalize( move );
+		} else if ( enemy ) {
+			VectorSubtract( bs->lastPos, ps->origin, move );
+			move[2] = 0;
+			VectorNormalize( move );
+		}
+	}
+
+	// ---- aim ----
+	wantPitch = 0;
+	wantYaw = bs->yaw;
+	turn = ( 180 + skill * 110 ) * msec / 1000.0f;
+	if ( enemy ) {
+		if ( visible ) {
+			VectorSubtract( spot, eye, dir );
+		} else {
+			VectorSubtract( bs->lastPos, eye, dir );
+		}
+		dist = VectorLength( dir );
+		vectoangles( dir, angles );
+		if ( level.time > bs->nextErr ) {
+			bs->nextErr = level.time + 250 + rand() % 250;
+			errScale = ( 4 - skill ) * 2.4f;
+			// aim settles the longer the target is in view
+			if ( level.time - bs->seenTime > 900 ) {
+				errScale *= 0.6f;
+			}
+			bs->errYaw = crandom() * errScale;
+			bs->errPitch = crandom() * errScale * 0.6f;
+		}
+		wantYaw = angles[YAW] + bs->errYaw;
+		wantPitch = AngleNormalize180( angles[PITCH] ) + bs->errPitch;
+	} else if ( VectorLengthSquared( move ) > 0.1f ) {
+		vectoangles( move, angles );
+		wantYaw = angles[YAW];
+	}
+	bs->yaw = TurnToward( bs->yaw, wantYaw, turn );
+	bs->pitch = TurnToward( bs->pitch, wantPitch, turn );
+
+	// ---- fire control ----
+	if ( fighting ) {
+		if ( level.time - bs->seenTime > 650 - skill * 150
+			&& fabs( AngleNormalize180( wantYaw - bs->yaw ) ) < 8 && level.time > bs->pauseUntil ) {
+			if ( ps->weapon == WP_KNIFE ) {
+				if ( dist < 80 ) {
+					cmd->buttons |= BUTTON_ATTACK;
+				}
+			} else if ( ps->weapon != WP_SNIPER || ps->stats[STAT_ADS] >= 950 ) {
+				if ( w->automatic ) {
+					if ( level.time > bs->burstUntil + 250 ) {
+						bs->burstUntil = level.time + 250 + rand() % ( dist < 500 ? 900 : 300 );
+					}
+					if ( level.time < bs->burstUntil ) {
+						cmd->buttons |= BUTTON_ATTACK;
+					}
+				} else if ( !( cl->oldButtons & BUTTON_ATTACK ) ) {
+					cmd->buttons |= BUTTON_ATTACK;
+					bs->pauseUntil = level.time + ( 4 - skill ) * 90;
+				}
+			}
+		}
+		if ( ps->weapon > WP_KNIFE && ( dist > 450 || ps->weapon == WP_SNIPER ) && !( ps->weapon == WP_SHOTGUN ) ) {
+			cmd->buttons |= BUTTON_ADS;
+		}
+		if ( level.time > bs->strafeUntil ) {
+			bs->strafe = rand() % 3 - 1;
+			bs->strafeUntil = level.time + 300 + rand() % 600;
+		}
+		if ( dist > 250 && dist < 800 && ps->stats[STAT_GRENADES] > 0 && level.time > bs->nadeTime ) {
+			bs->nadeTime = level.time + 9000 + rand() % 9000;
+			if ( rand() % 3 == 0 ) {
+				cmd->buttons |= BUTTON_GRENADE;
+				bs->pitch -= 5;
+			}
+		}
+		if ( dist < 70 && !( cl->oldButtons & BUTTON_MELEE ) && rand() % 4 < skill ) {
+			cmd->buttons |= BUTTON_MELEE;
+		}
+	} else if ( ps->weapon > WP_KNIFE && ps->ammo[ps->weapon] < w->mag / 2 ) {
+		cmd->buttons |= BUTTON_RELOAD;
+	}
+
+	// ---- turn world movement into forward/right relative to view ----
+	fwd = side = 0;
+	if ( VectorLengthSquared( move ) > 0.1f ) {
+		float	yaw = DEG2RAD( bs->yaw );
+
+		fwd = move[0] * cos( yaw ) + move[1] * sin( yaw );
+		side = move[0] * sin( yaw ) - move[1] * cos( yaw );
+	}
+	if ( fighting ) {
+		// hold ground at the weapon's preferred range and strafe
+		len = ps->weapon == WP_SHOTGUN || ps->weapon == WP_KNIFE ? 40 : ps->weapon == WP_SNIPER ? 1600 : 450;
+		if ( dist < len ) {
+			fwd = dist < len * 0.4f && ps->weapon != WP_KNIFE ? -0.6f : 0;
+			side = 0;
+		}
+		side += bs->strafe * 0.8f;
+	}
+	cmd->forwardmove = (int)( fwd > 1 ? 127 : fwd < -1 ? -127 : fwd * 127 );
+	cmd->rightmove = (int)( side > 1 ? 127 : side < -1 ? -127 : side * 127 );
+	if ( !enemy && fwd > 0.85f ) {
+		cmd->buttons |= BUTTON_SPRINT;
+	}
+
+	// ---- unstick ----
+	if ( level.time > bs->stuckTime ) {
+		vec3_t	d;
+
+		VectorSubtract( ps->origin, bs->stuckPos, d );
+		if ( !fighting && VectorLength( d ) < 30 ) {
+			bs->jumpUntil = level.time + 250;
+			bs->pathLen = 0;
+			bs->strafe = rand() & 1 ? 1 : -1;
+			bs->strafeUntil = level.time + 600;
+		}
+		VectorCopy( ps->origin, bs->stuckPos );
+		bs->stuckTime = level.time + 900;
+	}
+	if ( level.time < bs->jumpUntil ) {
+		cmd->upmove = 127;
+		cmd->rightmove = bs->strafe * 127;
+	}
+
+	cmd->angles[PITCH] = ANGLE2SHORT( bs->pitch ) - ps->delta_angles[PITCH];
+	cmd->angles[YAW] = ANGLE2SHORT( bs->yaw ) - ps->delta_angles[YAW];
+}

@@ -1,0 +1,52 @@
+// HARDLINE weapon, perk and loadout tables. Shared by server, client and menus.
+
+#define BUTTON_ADS		32
+#define BUTTON_RELOAD	64
+#define BUTTON_GRENADE	128
+#define BUTTON_SPRINT	256
+#define BUTTON_MELEE	512
+
+#define FLAG_NADE_HELD	1
+
+#define BASE_SPEED		240
+#define BASE_HEALTH		100
+
+typedef struct {
+	const char	*name;
+	const char	*file;		// model / sound prefix
+	int			damage;
+	int			pellets;
+	int			fireMsec;
+	int			automatic;
+	int			mag;
+	int			reserve;
+	int			reloadMsec;
+	float		hipSpread;	// degrees
+	float		adsSpread;
+	float		kickPitch;	// degrees of view climb per shot
+	float		kickYaw;
+	float		adsFov;
+	int			adsMsec;
+	float		moveScale;
+	int			nearRange;	// full damage inside this
+	int			farRange;	// farScale damage beyond this
+	float		farScale;
+	float		headScale;
+} weaponDef_t;
+
+typedef enum { PERK_LIGHTWEIGHT, PERK_BANDOLIER, PERK_VEST, PERK_QUICKHANDS, NUM_PERKS } perk_t;
+
+#define NUM_PRIMARIES	5
+#define NUM_SECONDARIES	2
+#define NUM_CLASSES		5
+
+extern const weaponDef_t	bg_weapons[];
+extern const int			bg_primaries[NUM_PRIMARIES];
+extern const int			bg_secondaries[NUM_SECONDARIES];
+extern const char			*bg_perkNames[NUM_PERKS];
+extern const char			*bg_perkDesc[NUM_PERKS];
+extern const char			*bg_classNames[NUM_CLASSES];
+extern const char			*bg_classDefaults[NUM_CLASSES];
+
+void	BG_ParseLoadout( const char *s, int *primary, int *secondary, int *perk );
+float	BG_Spread( const playerState_t *ps );

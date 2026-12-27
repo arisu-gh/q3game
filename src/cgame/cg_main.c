@@ -1,0 +1,610 @@
+// HARDLINE client game: setup, snapshots and prediction. vmMain must stay first.
+#include "cg_local.h"
+
+cg_t		cg;
+cgs_t		cgs;
+centity_t	cg_entities[MAX_GENTITIES];
+media_t		media;
+vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers;
+
+static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
+static qboolean CG_ConsoleCommand( void );
+static void CG_Frame( int serverTime );
+
+Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2 ) {
+	switch ( command ) {
+	case CG_INIT:
+		CG_Init( arg0, arg1, arg2 );
+		return 0;
+	case CG_SHUTDOWN:
+		return 0;
+	case CG_CONSOLE_COMMAND:
+		return CG_ConsoleCommand();
+	case CG_DRAW_ACTIVE_FRAME:
+		CG_Frame( arg0 );
+		return 0;
+	case CG_CROSSHAIR_PLAYER:
+		return cg.time - cg.crosshairTime < 1000 ? cg.crosshairClient : -1;
+	case CG_LAST_ATTACKER:
+		return cg.snap ? cg.snap->ps.persistant[PERS_ATTACKER] : -1;
+	case CG_KEY_EVENT:
+	case CG_MOUSE_EVENT:
+	case CG_EVENT_HANDLING:
+		return 0;
+	}
+	return 0;
+}
+
+void QDECL CG_Printf( const char *fmt, ... ) {
+	va_list		argptr;
+	char		text[1024];
+
+	va_start( argptr, fmt );
+	Q_vsnprintf( text, sizeof( text ), fmt, argptr );
+	va_end( argptr );
+	trap_Print( text );
+}
+
+void QDECL Com_Error( int level, const char *error, ... ) {
+	va_list		argptr;
+	char		text[1024];
+
+	va_start( argptr, error );
+	Q_vsnprintf( text, sizeof( text ), error, argptr );
+	va_end( argptr );
+	trap_Error( text );
+}
+
+void QDECL Com_Printf( const char *msg, ... ) {
+	va_list		argptr;
+	char		text[1024];
+
+	va_start( argptr, msg );
+	Q_vsnprintf( text, sizeof( text ), msg, argptr );
+	va_end( argptr );
+	trap_Print( text );
+}
+
+const char *CG_ConfigString( int index ) {
+	if ( index < 0 || index >= MAX_CONFIGSTRINGS ) {
+		return "";
+	}
+	return cgs.gameState.stringData + cgs.gameState.stringOffsets[index];
+}
+
+int CG_Team( int clientNum ) {
+	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
+		return TEAM_FREE;
+	}
+	return cgs.clients[clientNum].team;
+}
+
+qboolean CG_IsFriend( int clientNum ) {
+	return cgs.gametype == GT_TEAM && cg.snap && CG_Team( clientNum ) == cg.snap->ps.persistant[PERS_TEAM];
+}
+
+static void CG_NewClientInfo( int num ) {
+	clientInfo_t	*ci;
+	const char		*s;
+
+	ci = &cgs.clients[num];
+	s = CG_ConfigString( CS_PLAYERS + num );
+	if ( !s[0] ) {
+		memset( ci, 0, sizeof( *ci ) );
+		return;
+	}
+	ci->valid = qtrue;
+	Q_strncpyz( ci->name, Info_ValueForKey( s, "n" ), sizeof( ci->name ) );
+	ci->team = atoi( Info_ValueForKey( s, "t" ) );
+}
+
+static void CG_ParseServerinfo( void ) {
+	const char	*info;
+
+	info = CG_ConfigString( CS_SERVERINFO );
+	cgs.gametype = atoi( Info_ValueForKey( info, "g_gametype" ) );
+	cgs.fraglimit = atoi( Info_ValueForKey( info, "fraglimit" ) );
+	cgs.timelimit = atoi( Info_ValueForKey( info, "timelimit" ) );
+	cgs.maxclients = atoi( Info_ValueForKey( info, "sv_maxclients" ) );
+	Q_strncpyz( cgs.mapname, Info_ValueForKey( info, "mapname" ), sizeof( cgs.mapname ) );
+}
+
+static void CG_ReadConfigStrings( void ) {
+	cgs.levelStartTime = atoi( CG_ConfigString( CS_LEVEL_START_TIME ) );
+	cgs.scores1 = atoi( CG_ConfigString( CS_SCORES1 ) );
+	cgs.scores2 = atoi( CG_ConfigString( CS_SCORES2 ) );
+}
+
+static void CG_RegisterMedia( void ) {
+	static const char	*files[WP_NUM_WEAPONS] = { "", "knife", "ar", "smg", "shotgun", "sniper", "lmg", "pistol", "magnum", "grenade" };
+	int		i;
+
+	for ( i = WP_KNIFE ; i < WP_GRENADE ; i++ ) {
+		media.vweap[i] = trap_R_RegisterModel( va( "models/v_%s.md3", files[i] ) );
+		media.wweap[i] = trap_R_RegisterModel( va( "models/w_%s.md3", files[i] ) );
+		media.fire_s[i] = trap_S_RegisterSound( va( "sound/fire_%s.wav", files[i] ), qfalse );
+	}
+	media.head = trap_R_RegisterModel( "models/p_head.md3" );
+	media.torsoCloth = trap_R_RegisterModel( "models/p_torso.md3" );
+	media.torsoGear = trap_R_RegisterModel( "models/p_vest.md3" );
+	media.pelvis = trap_R_RegisterModel( "models/p_pelvis.md3" );
+	media.uleg = trap_R_RegisterModel( "models/p_uleg.md3" );
+	media.lleg = trap_R_RegisterModel( "models/p_lleg.md3" );
+	media.boot = trap_R_RegisterModel( "models/p_boot.md3" );
+	media.uarm = trap_R_RegisterModel( "models/p_uarm.md3" );
+	media.farm = trap_R_RegisterModel( "models/p_farm.md3" );
+	media.band = trap_R_RegisterModel( "models/p_band.md3" );
+	media.nade = trap_R_RegisterModel( "models/w_grenade.md3" );
+
+	media.skinRed = trap_R_RegisterShader( "uniform_red" );
+	media.skinBlue = trap_R_RegisterShader( "uniform_blue" );
+	media.skinFfa[0] = trap_R_RegisterShader( "uniform_tan" );
+	media.skinFfa[1] = trap_R_RegisterShader( "uniform_green" );
+	media.bandRed = trap_R_RegisterShader( "band_red" );
+	media.bandBlue = trap_R_RegisterShader( "band_blue" );
+
+	media.tracer = trap_R_RegisterShader( "fx_tracer" );
+	media.spark = trap_R_RegisterShader( "fx_spark" );
+	media.smoke = trap_R_RegisterShader( "fx_smoke" );
+	media.flash = trap_R_RegisterShader( "fx_flash" );
+	media.blood = trap_R_RegisterShader( "fx_blood" );
+	media.fire = trap_R_RegisterShader( "fx_fire" );
+	media.hole = trap_R_RegisterShader( "fx_hole" );
+	media.scorch = trap_R_RegisterShader( "fx_scorch" );
+	media.shadow = trap_R_RegisterShader( "fx_shadow" );
+	media.dot = trap_R_RegisterShaderNoMip( "hud_dot" );
+	media.vignette = trap_R_RegisterShaderNoMip( "hud_vignette" );
+	media.scope = trap_R_RegisterShaderNoMip( "hud_scope" );
+	media.arrow = trap_R_RegisterShaderNoMip( "hud_arrow" );
+	media.hitmark = trap_R_RegisterShaderNoMip( "hud_hit" );
+
+	media.reload = trap_S_RegisterSound( "sound/reload.wav", qfalse );
+	media.empty = trap_S_RegisterSound( "sound/empty.wav", qfalse );
+	media.raise = trap_S_RegisterSound( "sound/raise.wav", qfalse );
+	for ( i = 0 ; i < 4 ; i++ ) {
+		media.step[i] = trap_S_RegisterSound( va( "sound/step%i.wav", i + 1 ), qfalse );
+	}
+	media.jump = trap_S_RegisterSound( "sound/jump.wav", qfalse );
+	media.land = trap_S_RegisterSound( "sound/land.wav", qfalse );
+	media.pain = trap_S_RegisterSound( "sound/pain.wav", qfalse );
+	media.death = trap_S_RegisterSound( "sound/death.wav", qfalse );
+	media.hit = trap_S_RegisterSound( "sound/hit.wav", qfalse );
+	media.kill = trap_S_RegisterSound( "sound/kill.wav", qfalse );
+	media.explode = trap_S_RegisterSound( "sound/explode.wav", qfalse );
+	media.bounce = trap_S_RegisterSound( "sound/bounce.wav", qfalse );
+	media.throw_s = trap_S_RegisterSound( "sound/throw.wav", qfalse );
+	media.melee = trap_S_RegisterSound( "sound/melee.wav", qfalse );
+	media.impact = trap_S_RegisterSound( "sound/impact.wav", qfalse );
+	media.spawn = trap_S_RegisterSound( "sound/spawn.wav", qfalse );
+}
+
+static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
+	int			i;
+	static const char	*commands[] = { "+scores", "-scores", "weapon", "weapnext", "weapprev", NULL };
+
+	memset( &cg, 0, sizeof( cg ) );
+	memset( &cgs, 0, sizeof( cgs ) );
+	memset( cg_entities, 0, sizeof( cg_entities ) );
+	cg.clientNum = clientNum;
+	cg.processedSnapshotNum = serverMessageNum;
+	cg.serverCommandSequence = serverCommandSequence;
+
+	trap_Cvar_Register( &cg_fov, "cg_fov", "85", CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_sensAds, "cg_adsSensitivity", "1.0", CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_loadout, "hl_loadout", "0 0 2", CVAR_USERINFO | CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_tracers, "cg_tracers", "1", CVAR_ARCHIVE );
+
+	trap_GetGlconfig( &cgs.glconfig );
+	trap_GetGameState( &cgs.gameState );
+	CG_ParseServerinfo();
+	CG_ReadConfigStrings();
+
+	trap_CM_LoadMap( va( "maps/%s.bsp", cgs.mapname ) );
+	trap_R_LoadWorldMap( va( "maps/%s.bsp", cgs.mapname ) );
+	CG_RegisterMedia();
+	for ( i = 0 ; i < MAX_CLIENTS ; i++ ) {
+		CG_NewClientInfo( i );
+	}
+	for ( i = 0 ; commands[i] ; i++ ) {
+		trap_AddCommand( commands[i] );
+	}
+	trap_AddCommand( "score" );
+	trap_AddCommand( "team" );
+	trap_AddCommand( "kill" );
+	trap_AddCommand( "say" );
+	trap_AddCommand( "say_team" );
+}
+
+static void CG_SelectWeapon( int w ) {
+	if ( cg.snap && w > 0 && w < WP_GRENADE && ( cg.predicted.stats[STAT_WEAPONS] & ( 1 << w ) ) ) {
+		cg.weaponSelect = w;
+	}
+}
+
+static void CG_CycleWeapon( void ) {
+	int		pri, sec;
+
+	if ( !cg.snap ) {
+		return;
+	}
+	pri = cg.predicted.stats[STAT_PRIMARY];
+	sec = cg.predicted.stats[STAT_SECONDARY];
+	CG_SelectWeapon( cg.weaponSelect == pri ? sec : pri );
+}
+
+static qboolean CG_ConsoleCommand( void ) {
+	char	cmd[64], arg[16];
+	int		n;
+
+	trap_Argv( 0, cmd, sizeof( cmd ) );
+	if ( !Q_stricmp( cmd, "+scores" ) ) {
+		cg.showScores = qtrue;
+		if ( cg.time - cg.scoresRequested > 1000 ) {
+			cg.scoresRequested = cg.time;
+			trap_SendClientCommand( "score" );
+		}
+		return qtrue;
+	}
+	if ( !Q_stricmp( cmd, "-scores" ) ) {
+		cg.showScores = qfalse;
+		return qtrue;
+	}
+	if ( !Q_stricmp( cmd, "weapon" ) ) {
+		trap_Argv( 1, arg, sizeof( arg ) );
+		n = atoi( arg );
+		if ( n == 1 ) {
+			CG_SelectWeapon( cg.predicted.stats[STAT_PRIMARY] );
+		} else if ( n == 2 ) {
+			CG_SelectWeapon( cg.predicted.stats[STAT_SECONDARY] );
+		} else if ( n == 3 ) {
+			CG_SelectWeapon( WP_KNIFE );
+		}
+		return qtrue;
+	}
+	if ( !Q_stricmp( cmd, "weapnext" ) || !Q_stricmp( cmd, "weapprev" ) ) {
+		CG_CycleWeapon();
+		return qtrue;
+	}
+	return qfalse;
+}
+
+void CG_AddFeed( feed_t *list, const char *text ) {
+	int		i;
+
+	for ( i = 0 ; i < MAX_FEED - 1 ; i++ ) {
+		list[i] = list[i + 1];
+	}
+	list[MAX_FEED - 1].time = cg.time;
+	Q_strncpyz( list[MAX_FEED - 1].text, text, sizeof( list[0].text ) );
+}
+
+static const char *CG_Arg( int n ) {
+	static char	buf[1024];
+
+	trap_Argv( n, buf, sizeof( buf ) );
+	return buf;
+}
+
+static void CG_ServerCommand( void ) {
+	const char	*cmd;
+	int			i, n, c;
+
+	cmd = CG_Arg( 0 );
+	if ( !strcmp( cmd, "cs" ) ) {
+		n = atoi( CG_Arg( 1 ) );
+		trap_GetGameState( &cgs.gameState );
+		if ( n == CS_SERVERINFO ) {
+			CG_ParseServerinfo();
+		} else if ( n >= CS_PLAYERS && n < CS_PLAYERS + MAX_CLIENTS ) {
+			CG_NewClientInfo( n - CS_PLAYERS );
+		} else {
+			CG_ReadConfigStrings();
+		}
+	} else if ( !strcmp( cmd, "print" ) ) {
+		CG_Printf( "%s", CG_Arg( 1 ) );
+	} else if ( !strcmp( cmd, "cp" ) ) {
+		Q_strncpyz( cg.centerText, CG_Arg( 1 ), sizeof( cg.centerText ) );
+		cg.centerTime = cg.time;
+	} else if ( !strcmp( cmd, "chat" ) ) {
+		cmd = CG_Arg( 1 );
+		CG_AddFeed( cg.chat, cmd );
+		CG_Printf( "%s\n", cmd );
+	} else if ( !strcmp( cmd, "scores" ) ) {
+		n = atoi( CG_Arg( 1 ) );
+		if ( n > MAX_CLIENTS ) {
+			n = MAX_CLIENTS;
+		}
+		cg.teamScores[0] = atoi( CG_Arg( 2 ) );
+		cg.teamScores[1] = atoi( CG_Arg( 3 ) );
+		cg.numScores = n;
+		for ( i = 0 ; i < n ; i++ ) {
+			c = atoi( CG_Arg( 4 + i * 3 ) ) & ( MAX_CLIENTS - 1 );
+			cg.sortedScores[i] = c;
+			cgs.clients[c].score = atoi( CG_Arg( 5 + i * 3 ) );
+			cgs.clients[c].deaths = atoi( CG_Arg( 6 + i * 3 ) );
+		}
+	}
+}
+
+static void CG_TransitionEntity( centity_t *cent ) {
+	entityState_t	*es;
+	int				event;
+
+	es = &cent->currentState;
+	if ( es->eType > ET_EVENTS ) {
+		// a temporary event entity: fire it once
+		if ( cent->previousEvent ) {
+			return;
+		}
+		cent->previousEvent = 1;
+		CG_EntityEvent( cent, es->eType - ET_EVENTS, es->eventParm, es->pos.trBase );
+		return;
+	}
+	if ( es->event == cent->previousEvent ) {
+		return;
+	}
+	cent->previousEvent = es->event;
+	event = es->event & ~EV_EVENT_BITS;
+	if ( event ) {
+		CG_EntityEvent( cent, event, es->eventParm, es->pos.trBase );
+	}
+}
+
+static void CG_SetNextSnap( snapshot_t *snap ) {
+	int				i;
+	entityState_t	*es;
+	centity_t		*cent;
+
+	cg.nextSnap = snap;
+	for ( i = 0 ; i < snap->numEntities ; i++ ) {
+		es = &snap->entities[i];
+		cent = &cg_entities[es->number];
+		cent->nextState = *es;
+		cent->interpolate = cent->currentValid && cent->currentState.eType == es->eType
+			&& !( ( cent->currentState.eFlags ^ es->eFlags ) & EF_TELEPORT_BIT );
+	}
+}
+
+static void CG_EnterSnapshot( snapshot_t *snap ) {
+	int				i;
+	entityState_t	*es;
+	centity_t		*cent;
+
+	// anything missing from this snapshot stops existing
+	if ( cg.snap ) {
+		for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
+			cg_entities[cg.snap->entities[i].number].currentValid = qfalse;
+		}
+	}
+	cg.snap = snap;
+	while ( cg.serverCommandSequence < snap->serverCommandSequence ) {
+		if ( trap_GetServerCommand( ++cg.serverCommandSequence ) ) {
+			CG_ServerCommand();
+		}
+	}
+	for ( i = 0 ; i < snap->numEntities ; i++ ) {
+		es = &snap->entities[i];
+		cent = &cg_entities[es->number];
+		cent->currentState = *es;
+		cent->currentValid = qtrue;
+		cent->interpolate = qfalse;
+		// forget old events if the slot sat unused for a while
+		if ( cent->snapShotTime < snap->serverTime - EVENT_VALID_MSEC ) {
+			cent->previousEvent = 0;
+		}
+		cent->snapShotTime = snap->serverTime;
+		CG_TransitionEntity( cent );
+	}
+}
+
+static snapshot_t *CG_ReadSnapshot( void ) {
+	snapshot_t	*dest;
+
+	while ( cg.processedSnapshotNum < cg.latestSnapshotNum ) {
+		dest = ( cg.snap == &cg.activeSnapshots[0] ) ? &cg.activeSnapshots[1] : &cg.activeSnapshots[0];
+		cg.processedSnapshotNum++;
+		if ( trap_GetSnapshot( cg.processedSnapshotNum, dest ) ) {
+			return dest;
+		}
+	}
+	return NULL;
+}
+
+static void CG_ProcessSnapshots( void ) {
+	int			n, serverTime;
+	snapshot_t	*snap;
+
+	trap_GetCurrentSnapshotNumber( &n, &serverTime );
+	cg.latestSnapshotNum = n;
+	while ( !cg.snap ) {
+		snap = CG_ReadSnapshot();
+		if ( !snap ) {
+			return;
+		}
+		if ( !( snap->snapFlags & SNAPFLAG_NOT_ACTIVE ) ) {
+			CG_EnterSnapshot( snap );
+		}
+	}
+	while ( 1 ) {
+		if ( !cg.nextSnap ) {
+			snap = CG_ReadSnapshot();
+			if ( !snap ) {
+				break;
+			}
+			CG_SetNextSnap( snap );
+		}
+		if ( cg.time >= cg.snap->serverTime && cg.time < cg.nextSnap->serverTime ) {
+			break;
+		}
+		snap = cg.nextSnap;
+		cg.nextSnap = NULL;
+		CG_EnterSnapshot( snap );
+	}
+	if ( cg.time < cg.snap->serverTime ) {
+		cg.time = cg.snap->serverTime;
+	}
+}
+
+// ---------------- prediction ----------------
+
+static void CG_Trace( trace_t *result, const vec3_t start, const vec3_t mins, const vec3_t maxs,
+					const vec3_t end, int skipNumber, int mask ) {
+	int				i, x, zd, zu;
+	trace_t			trace;
+	entityState_t	*ent;
+	centity_t		*cent;
+	vec3_t			bmins, bmaxs;
+	static vec3_t	zero = { 0, 0, 0 };
+
+	trap_CM_BoxTrace( result, start, end, mins, maxs, 0, mask );
+	result->entityNum = result->fraction != 1.0f ? ENTITYNUM_WORLD : ENTITYNUM_NONE;
+
+	// clip against other players
+	for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
+		cent = &cg_entities[cg.snap->entities[i].number];
+		ent = &cent->currentState;
+		if ( ent->eType != ET_PLAYER || !ent->solid || ent->number == skipNumber || !( mask & CONTENTS_BODY ) ) {
+			continue;
+		}
+		x = ent->solid & 255;
+		zd = ( ent->solid >> 8 ) & 255;
+		zu = ( ( ent->solid >> 16 ) & 255 ) - 32;
+		bmins[0] = bmins[1] = -x;
+		bmaxs[0] = bmaxs[1] = x;
+		bmins[2] = -zd;
+		bmaxs[2] = zu;
+		trap_CM_TransformedBoxTrace( &trace, start, end, mins, maxs, trap_CM_TempBoxModel( bmins, bmaxs ),
+			mask, cent->lerpOrigin, zero );
+		if ( trace.allsolid || trace.fraction < result->fraction ) {
+			trace.entityNum = ent->number;
+			*result = trace;
+		} else if ( trace.startsolid ) {
+			result->startsolid = qtrue;
+		}
+		if ( result->allsolid ) {
+			return;
+		}
+	}
+}
+
+static int CG_PointContents( const vec3_t point, int passEntityNum ) {
+	return trap_CM_PointContents( point, 0 );
+}
+
+static void CG_PlayerstateEvents( void ) {
+	int		i, seq;
+
+	seq = cg.predicted.eventSequence;
+	if ( seq < cg.eventSequence - MAX_PS_EVENTS ) {
+		cg.eventSequence = seq;		// respawn or follow change
+	}
+	i = cg.eventSequence;
+	if ( i < seq - MAX_PS_EVENTS ) {
+		i = seq - MAX_PS_EVENTS;
+	}
+	for ( ; i < seq ; i++ ) {
+		CG_PlayerEvent( cg.predicted.events[i & ( MAX_PS_EVENTS - 1 )], cg.predicted.eventParms[i & ( MAX_PS_EVENTS - 1 )] );
+	}
+	if ( seq > cg.eventSequence ) {
+		cg.eventSequence = seq;
+	}
+}
+
+static void CG_Predict( void ) {
+	pmove_t			pm;
+	playerState_t	old;
+	int				current, num;
+	usercmd_t		cmd, latest;
+	int				i;
+
+	if ( !cg.validPPS ) {
+		cg.validPPS = qtrue;
+		cg.predicted = cg.snap->ps;
+		cg.eventSequence = cg.snap->ps.eventSequence;
+	}
+	// spectating someone or the match is over: just interpolate
+	if ( ( cg.snap->ps.pm_flags & PMF_FOLLOW ) || cg.snap->ps.pm_type == PM_INTERMISSION ) {
+		cg.predicted = cg.snap->ps;
+		cg.eventSequence = cg.snap->ps.eventSequence;
+		return;
+	}
+
+	old = cg.predicted;
+	current = trap_GetCurrentCmdNumber();
+	trap_GetUserCmd( current, &latest );
+	cg.predicted = cg.snap->ps;
+
+	memset( &pm, 0, sizeof( pm ) );
+	pm.ps = &cg.predicted;
+	pm.trace = CG_Trace;
+	pm.pointcontents = CG_PointContents;
+
+	for ( num = current - CMD_BACKUP + 1 ; num <= current ; num++ ) {
+		if ( !trap_GetUserCmd( num, &cmd ) ) {
+			continue;
+		}
+		if ( cmd.serverTime <= cg.predicted.commandTime || cmd.serverTime > latest.serverTime ) {
+			continue;
+		}
+		pm.tracemask = cg.predicted.pm_type == PM_DEAD ? ( MASK_PLAYERSOLID & ~CONTENTS_BODY ) : MASK_PLAYERSOLID;
+		if ( cg.predicted.pm_type == PM_SPECTATOR ) {
+			pm.tracemask &= ~CONTENTS_BODY;
+		}
+		pm.cmd = cmd;
+		Pmove( &pm );
+	}
+
+	// smooth out stair steps
+	for ( i = cg.eventSequence ; i < cg.predicted.eventSequence ; i++ ) {
+		int		ev = cg.predicted.events[i & ( MAX_PS_EVENTS - 1 )];
+
+		if ( ev >= EV_STEP_4 && ev <= EV_STEP_16 ) {
+			float	left = 0;
+
+			if ( cg.time - cg.stepTime < 150 ) {
+				left = cg.stepChange * ( 150 - ( cg.time - cg.stepTime ) ) / 150;
+			}
+			cg.stepChange = left + 4 * ( ev - EV_STEP_4 + 1 );
+			if ( cg.stepChange > 32 ) {
+				cg.stepChange = 32;
+			}
+			cg.stepTime = cg.time;
+		}
+	}
+	CG_PlayerstateEvents();
+}
+
+static void CG_Frame( int serverTime ) {
+	cg.oldTime = cg.time;
+	cg.time = serverTime;
+
+	trap_Cvar_Update( &cg_fov );
+	trap_Cvar_Update( &cg_sensAds );
+	trap_Cvar_Update( &cg_loadout );
+	trap_Cvar_Update( &cg_tracers );
+
+	trap_S_ClearLoopingSounds( qfalse );
+	trap_R_ClearScene();
+	CG_ProcessSnapshots();
+	if ( !cg.snap ) {
+		return;
+	}
+	cg.frametime = cg.time - cg.oldTime;
+	if ( cg.frametime < 0 ) {
+		cg.frametime = 0;
+	}
+
+	CG_Predict();
+
+	// follow the server's idea of our weapon after a respawn
+	if ( cg.snap->ps.persistant[PERS_SPAWN_COUNT] != cg.lastSpawnCount ) {
+		cg.lastSpawnCount = cg.snap->ps.persistant[PERS_SPAWN_COUNT];
+		cg.weaponSelect = cg.snap->ps.stats[STAT_PRIMARY];
+		cg.damageTime = 0;
+		cg.deathTime = 0;
+		trap_S_StartLocalSound( media.spawn, CHAN_LOCAL );
+	}
+
+	CG_DrawScene();
+	CG_DrawHud();
+}

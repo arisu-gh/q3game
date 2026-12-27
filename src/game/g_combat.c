@@ -1,0 +1,466 @@
+#include "g_local.h"
+
+qboolean G_OnSameTeam( gentity_t *a, gentity_t *b ) {
+	if ( g_gametype.integer != GT_TEAM || !a->client || !b->client ) {
+		return qfalse;
+	}
+	return a->client->team == b->client->team;
+}
+
+static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
+	gentity_t	*ev, *body;
+	int			killer, points;
+
+	killer = ( attacker && attacker->client ) ? attacker - g_entities : ENTITYNUM_WORLD;
+
+	ev = G_TempEntity( self->r.currentOrigin, EV_OBITUARY );
+	ev->s.eventParm = mod;
+	ev->s.otherEntityNum = self - g_entities;
+	ev->s.otherEntityNum2 = killer;
+	ev->r.svFlags = SVF_BROADCAST;
+
+	points = 1;
+	if ( killer == ENTITYNUM_WORLD || attacker == self ) {
+		points = -1;
+		attacker = self;
+	} else if ( G_OnSameTeam( self, attacker ) ) {
+		points = -1;
+	}
+	if ( !level.intermission ) {
+		attacker->client->ps.persistant[PERS_SCORE] += points;
+		if ( g_gametype.integer == GT_TEAM ) {
+			level.teamScores[attacker->client->team] += points;
+		}
+		self->client->deaths++;
+	}
+	self->client->ps.persistant[PERS_KILLED]++;
+	self->client->lastKiller = attacker == self ? -1 : killer;
+	self->client->ps.persistant[PERS_ATTACKER] = killer;
+
+	// leave a body behind that stays after the player respawns
+	body = G_Spawn();
+	Q_strncpyz( body->classname, "body", 24 );
+	body->s = self->s;
+	body->s.number = body - g_entities;
+	body->s.eType = ET_PLAYER;
+	body->s.eFlags = EF_DEAD;
+	body->s.event = 0;
+	body->s.powerups = 0;
+	body->s.time = level.time;		// drives the fall animation
+	body->s.clientNum = self - g_entities;
+	VectorCopy( self->client->ps.viewangles, body->s.apos.trBase );
+	body->s.apos.trType = TR_STATIONARY;
+	G_SetOrigin( body, self->client->ps.origin );
+	VectorCopy( self->r.mins, body->r.mins );
+	VectorCopy( self->r.maxs, body->r.maxs );
+	body->r.contents = 0;
+	body->think = G_FreeEntity;
+	body->nextthink = level.time + 6000;
+	trap_LinkEntity( body );
+
+	self->takedamage = qfalse;
+	self->r.contents = 0;
+	self->health = 0;
+	self->client->ps.stats[STAT_HEALTH] = 0;
+	self->client->ps.pm_type = PM_DEAD;
+	self->client->ps.weapon = WP_NONE;
+	self->client->ps.stats[STAT_DEAD_YAW] = self->client->ps.viewangles[YAW];
+	self->client->respawnTime = level.time + 1500;
+	self->client->damageTaken = 0;
+	trap_LinkEntity( self );
+
+	G_CalculateRanks();
+	G_SendScores( NULL );
+}
+
+void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_t dir, int damage, int mod ) {
+	gclient_t	*cl;
+	vec3_t		kick;
+
+	if ( !targ->takedamage || !targ->client || targ->health <= 0 || level.intermission ) {
+		return;
+	}
+	cl = targ->client;
+	if ( attacker && attacker != targ && G_OnSameTeam( targ, attacker ) && !g_friendlyFire.integer ) {
+		return;
+	}
+	if ( attacker == targ && mod == MOD_GRENADE_SPLASH ) {
+		damage /= 2;
+	}
+	if ( cl->ps.stats[STAT_PERK] == PERK_VEST && mod != MOD_FALLING && mod != MOD_SUICIDE ) {
+		damage = damage * 4 / 5;
+	}
+	if ( damage < 1 ) {
+		damage = 1;
+	}
+	if ( dir && mod == MOD_GRENADE_SPLASH ) {
+		VectorNormalize2( dir, kick );
+		VectorMA( cl->ps.velocity, damage * 3.0f, kick, cl->ps.velocity );
+		cl->ps.pm_time = 120;
+		cl->ps.pm_flags |= PMF_TIME_KNOCKBACK;
+	}
+	cl->lastHurt = level.time;
+	if ( attacker && attacker->client ) {
+		cl->damageTaken += damage;
+		VectorCopy( attacker->r.currentOrigin, cl->damageFrom );
+		if ( attacker != targ ) {
+			attacker->client->ps.persistant[PERS_HITS]++;
+			// bots turn toward whoever hurt them
+			if ( cl->isBot && cl->bot.target < 0 ) {
+				VectorCopy( attacker->r.currentOrigin, cl->bot.lastPos );
+				cl->bot.lastSeen = level.time;
+				cl->bot.target = attacker - g_entities;
+				cl->bot.seenTime = level.time;
+			}
+		}
+	}
+	targ->health -= damage;
+	cl->ps.stats[STAT_HEALTH] = targ->health > 0 ? targ->health : 0;
+	if ( targ->health <= 0 ) {
+		G_Die( targ, attacker, mod );
+	}
+}
+
+static qboolean CanDamage( gentity_t *targ, vec3_t origin ) {
+	vec3_t	dest;
+	trace_t	tr;
+	int		i;
+
+	VectorCopy( targ->r.currentOrigin, dest );
+	for ( i = 0 ; i < 3 ; i++ ) {
+		dest[2] = targ->r.currentOrigin[2] + ( i - 1 ) * 18;
+		trap_Trace( &tr, origin, NULL, NULL, dest, ENTITYNUM_NONE, MASK_SOLID );
+		if ( tr.fraction == 1.0f ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+void G_RadiusDamage( vec3_t origin, gentity_t *attacker, float damage, float radius, int mod ) {
+	int			i;
+	float		dist, points;
+	gentity_t	*ent;
+	vec3_t		dir;
+
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		ent = &g_entities[i];
+		if ( !ent->inuse || !ent->takedamage ) {
+			continue;
+		}
+		VectorSubtract( ent->r.currentOrigin, origin, dir );
+		dist = VectorLength( dir );
+		if ( dist >= radius || !CanDamage( ent, origin ) ) {
+			continue;
+		}
+		points = damage * ( 1.0f - dist / radius * 0.8f );
+		dir[2] += 24;
+		G_Damage( ent, NULL, attacker, dir, (int)points, mod );
+	}
+}
+
+/*
+Lag compensation: remember where everyone was, and when a human fires,
+put other players back where the shooter saw them for the duration of the trace.
+*/
+void G_StoreHistory( gentity_t *ent ) {
+	gclient_t	*cl;
+	history_t	*h;
+
+	cl = ent->client;
+	cl->historyHead = ( cl->historyHead + 1 ) % HISTORY;
+	h = &cl->history[cl->historyHead];
+	h->time = level.time;
+	VectorCopy( cl->ps.origin, h->origin );
+	VectorCopy( ent->r.mins, h->mins );
+	VectorCopy( ent->r.maxs, h->maxs );
+}
+
+static history_t	saved[MAX_CLIENTS];
+static qboolean		moved[MAX_CLIENTS];
+
+static void G_Rewind( gentity_t *shooter, int time ) {
+	int			i, k, idx;
+	gentity_t	*ent;
+	history_t	*older, *newer;
+	float		frac;
+
+	memset( moved, 0, sizeof( moved ) );
+	if ( shooter->client->isBot ) {
+		return;
+	}
+	if ( time < level.time - 400 ) {
+		time = level.time - 400;
+	}
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		ent = &g_entities[i];
+		if ( ent == shooter || !ent->inuse || !ent->takedamage ) {
+			continue;
+		}
+		newer = NULL;
+		older = NULL;
+		for ( k = 0 ; k < HISTORY ; k++ ) {
+			idx = ( ent->client->historyHead - k + HISTORY ) % HISTORY;
+			older = &ent->client->history[idx];
+			if ( !older->time ) {
+				older = NULL;
+				break;
+			}
+			if ( older->time <= time ) {
+				break;
+			}
+			newer = older;
+		}
+		if ( !older || !newer ) {
+			continue;
+		}
+		VectorCopy( ent->r.currentOrigin, saved[i].origin );
+		VectorCopy( ent->r.mins, saved[i].mins );
+		VectorCopy( ent->r.maxs, saved[i].maxs );
+		moved[i] = qtrue;
+		frac = (float)( time - older->time ) / ( newer->time - older->time );
+		for ( k = 0 ; k < 3 ; k++ ) {
+			ent->r.currentOrigin[k] = older->origin[k] + frac * ( newer->origin[k] - older->origin[k] );
+		}
+		VectorCopy( older->mins, ent->r.mins );
+		VectorCopy( older->maxs, ent->r.maxs );
+		trap_LinkEntity( ent );
+	}
+}
+
+static void G_Restore( void ) {
+	int			i;
+	gentity_t	*ent;
+
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( !moved[i] ) {
+			continue;
+		}
+		ent = &g_entities[i];
+		VectorCopy( saved[i].origin, ent->r.currentOrigin );
+		// a kill during the rewind already changed contents and bounds
+		if ( ent->health > 0 ) {
+			VectorCopy( saved[i].mins, ent->r.mins );
+			VectorCopy( saved[i].maxs, ent->r.maxs );
+		}
+		trap_LinkEntity( ent );
+	}
+}
+
+static int WeaponMod( int weapon ) {
+	switch ( weapon ) {
+	case WP_KNIFE: return MOD_GAUNTLET;
+	case WP_SHOTGUN: return MOD_SHOTGUN;
+	case WP_SNIPER: return MOD_RAILGUN;
+	case WP_SMG: return MOD_PLASMA;
+	case WP_LMG: return MOD_BFG;
+	case WP_PISTOL: return MOD_LIGHTNING;
+	case WP_MAGNUM: return MOD_ROCKET;
+	default: return MOD_MACHINEGUN;
+	}
+}
+
+static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right, vec3_t up, float spread ) {
+	const weaponDef_t	*w;
+	trace_t				tr;
+	vec3_t				end, dir, normal;
+	float				r, a, dist, damage, scale, head;
+	gentity_t			*hit, *ev;
+	int					weapon;
+
+	weapon = ent->client->ps.weapon;
+	w = &bg_weapons[weapon];
+
+	r = tan( DEG2RAD( spread ) ) * random();
+	a = random() * M_PI * 2;
+	VectorMA( forward, cos( a ) * r, right, dir );
+	VectorMA( dir, sin( a ) * r, up, dir );
+	VectorNormalize( dir );
+	VectorMA( muzzle, 8192, dir, end );
+
+	trap_Trace( &tr, muzzle, NULL, NULL, end, ent - g_entities, MASK_SHOT );
+	if ( tr.surfaceFlags & SURF_NOIMPACT ) {
+		ev = G_TempEntity( tr.endpos, EV_BULLET_HIT_WALL );
+		ev->s.otherEntityNum = ent - g_entities;
+		ev->s.weapon = weapon;
+		ev->s.generic1 = 1;		// tracer only
+		return;
+	}
+	hit = &g_entities[tr.entityNum];
+
+	if ( hit->client && hit->takedamage ) {
+		ev = G_TempEntity( tr.endpos, EV_BULLET_HIT_FLESH );
+		ev->s.eventParm = hit->s.number;
+		dist = tr.fraction * 8192;
+		scale = 1.0f;
+		if ( dist > w->farRange ) {
+			scale = w->farScale;
+		} else if ( dist > w->nearRange ) {
+			scale = 1.0f - ( 1.0f - w->farScale ) * ( dist - w->nearRange ) / ( w->farRange - w->nearRange );
+		}
+		// head is the top of the hull; works standing and crouched
+		head = hit->r.currentOrigin[2] + hit->r.maxs[2] - 11;
+		damage = w->damage * scale;
+		if ( tr.endpos[2] >= head ) {
+			damage *= w->headScale;
+		} else if ( weapon == WP_SNIPER && tr.endpos[2] < hit->r.currentOrigin[2] - 4 ) {
+			damage = 70;		// legs
+		}
+		if ( weapon == WP_SNIPER && ent->client->ps.stats[STAT_ADS] < 900 ) {
+			damage *= 0.7f;
+		}
+		G_Damage( hit, ent, ent, dir, (int)damage, WeaponMod( weapon ) );
+	} else {
+		ev = G_TempEntity( tr.endpos, EV_BULLET_HIT_WALL );
+		VectorCopy( tr.plane.normal, normal );
+		ev->s.eventParm = DirToByte( normal );
+	}
+	ev->s.otherEntityNum = ent - g_entities;
+	ev->s.weapon = weapon;
+}
+
+static void EyeAxis( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right, vec3_t up ) {
+	VectorCopy( ent->client->ps.origin, muzzle );
+	muzzle[2] += ent->client->ps.viewheight;
+	AngleVectors( ent->client->ps.viewangles, forward, right, up );
+}
+
+void FireWeapon( gentity_t *ent ) {
+	vec3_t				muzzle, forward, right, up;
+	const weaponDef_t	*w;
+	float				spread;
+	int					i;
+
+	w = &bg_weapons[ent->client->ps.weapon];
+	EyeAxis( ent, muzzle, forward, right, up );
+	// the bloom from this very shot should not widen it
+	i = ent->client->ps.stats[STAT_BLOOM];
+	ent->client->ps.stats[STAT_BLOOM] -= (int)( w->kickPitch * 90 ) + 20;
+	if ( ent->client->ps.stats[STAT_BLOOM] < 0 ) {
+		ent->client->ps.stats[STAT_BLOOM] = 0;
+	}
+	spread = BG_Spread( &ent->client->ps );
+	ent->client->ps.stats[STAT_BLOOM] = i;
+
+	G_Rewind( ent, ent->client->cmd.serverTime );
+	for ( i = 0 ; i < w->pellets ; i++ ) {
+		FireBullet( ent, muzzle, forward, right, up, spread );
+	}
+	G_Restore();
+}
+
+void FireMelee( gentity_t *ent ) {
+	vec3_t		muzzle, forward, right, up, end;
+	vec3_t		mins = { -8, -8, -8 };
+	vec3_t		maxs = { 8, 8, 8 };
+	trace_t		tr;
+	gentity_t	*hit, *ev;
+
+	EyeAxis( ent, muzzle, forward, right, up );
+	VectorMA( muzzle, 56, forward, end );
+	G_Rewind( ent, ent->client->cmd.serverTime );
+	trap_Trace( &tr, muzzle, mins, maxs, end, ent - g_entities, MASK_SHOT );
+	hit = &g_entities[tr.entityNum];
+	if ( hit->client && hit->takedamage ) {
+		ev = G_TempEntity( tr.endpos, EV_BULLET_HIT_FLESH );
+		ev->s.eventParm = hit->s.number;
+		ev->s.otherEntityNum = ent - g_entities;
+		ev->s.weapon = WP_KNIFE;
+		G_Damage( hit, ent, ent, forward, bg_weapons[WP_KNIFE].damage, MOD_GAUNTLET );
+	}
+	G_Restore();
+}
+
+static void G_Explode( gentity_t *ent ) {
+	vec3_t		origin, up;
+	gentity_t	*ev;
+
+	VectorCopy( ent->r.currentOrigin, origin );
+	origin[2] += 4;
+	VectorSet( up, 0, 0, 1 );
+	ev = G_TempEntity( origin, EV_MISSILE_MISS );
+	ev->s.eventParm = DirToByte( up );
+	ev->s.weapon = WP_GRENADE;
+	ev->r.svFlags |= SVF_BROADCAST;
+	G_RadiusDamage( origin, ent->parent, bg_weapons[WP_GRENADE].damage, 260, MOD_GRENADE_SPLASH );
+	G_FreeEntity( ent );
+}
+
+void ThrowGrenade( gentity_t *ent ) {
+	gentity_t	*g;
+	vec3_t		muzzle, forward, right, up, mins, maxs;
+	trace_t		tr;
+
+	EyeAxis( ent, muzzle, forward, right, up );
+	g = G_Spawn();
+	Q_strncpyz( g->classname, "frag", 24 );
+	g->s.eType = ET_MISSILE;
+	g->s.weapon = WP_GRENADE;
+	g->parent = ent;
+	g->r.ownerNum = ent - g_entities;
+	VectorSet( mins, -3, -3, -3 );
+	VectorSet( maxs, 3, 3, 3 );
+	VectorCopy( mins, g->r.mins );
+	VectorCopy( maxs, g->r.maxs );
+	g->explodeTime = level.time + 2600;
+
+	// do not let the grenade start inside a wall
+	{
+		vec3_t	start;
+
+		VectorMA( muzzle, 20, forward, start );
+		trap_Trace( &tr, muzzle, mins, maxs, start, ent - g_entities, MASK_SOLID );
+		g->s.pos.trType = TR_GRAVITY;
+		g->s.pos.trTime = level.time - 25;
+		VectorCopy( tr.endpos, g->s.pos.trBase );
+		VectorCopy( tr.endpos, g->r.currentOrigin );
+	}
+	VectorScale( forward, 750, g->s.pos.trDelta );
+	g->s.pos.trDelta[2] += 160;
+	SnapVector( g->s.pos.trDelta );
+	trap_LinkEntity( g );
+}
+
+void G_RunMissile( gentity_t *ent ) {
+	vec3_t		origin, velocity;
+	trace_t		tr;
+	float		dot;
+	int			hitTime;
+	gentity_t	*ev;
+
+	if ( level.time >= ent->explodeTime ) {
+		G_Explode( ent );
+		return;
+	}
+	if ( ent->s.pos.trType == TR_STATIONARY ) {
+		return;
+	}
+	BG_EvaluateTrajectory( &ent->s.pos, level.time, origin );
+	trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, origin, ent->r.ownerNum, MASK_SHOT );
+	if ( tr.startsolid ) {
+		tr.fraction = 0;
+	}
+	VectorCopy( tr.endpos, ent->r.currentOrigin );
+	trap_LinkEntity( ent );
+
+	if ( tr.fraction == 1.0f ) {
+		return;
+	}
+	// bounce
+	hitTime = level.previousTime + ( level.time - level.previousTime ) * tr.fraction;
+	BG_EvaluateTrajectoryDelta( &ent->s.pos, hitTime, velocity );
+	dot = DotProduct( velocity, tr.plane.normal );
+	VectorMA( velocity, -2 * dot, tr.plane.normal, ent->s.pos.trDelta );
+	VectorScale( ent->s.pos.trDelta, 0.45f, ent->s.pos.trDelta );
+	if ( tr.plane.normal[2] > 0.2f && VectorLength( ent->s.pos.trDelta ) < 60 ) {
+		G_SetOrigin( ent, tr.endpos );
+		return;
+	}
+	VectorAdd( ent->r.currentOrigin, tr.plane.normal, ent->r.currentOrigin );
+	VectorCopy( ent->r.currentOrigin, ent->s.pos.trBase );
+	ent->s.pos.trTime = level.time;
+	if ( VectorLength( ent->s.pos.trDelta ) > 100 ) {
+		ev = G_TempEntity( ent->r.currentOrigin, EV_GRENADE_BOUNCE );
+		ev->s.weapon = WP_GRENADE;
+	}
+}
