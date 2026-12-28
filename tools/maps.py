@@ -9,18 +9,19 @@ import numpy as np
 SKY = 'textures/hl/sky'
 SUN = np.array((0.45, 0.3, 0.84)); SUN = SUN / np.linalg.norm(SUN)
 SUN_COL = np.array((1.00, 0.92, 0.78)) * 0.95
-SKY_COL = np.array((0.52, 0.60, 0.74)) * 0.78
-BOUNCE = np.array((0.16, 0.14, 0.12))
-LUXEL = 8.0
+SKY_COL = np.array((0.56, 0.63, 0.76)) * 1.02
+BOUNCE = np.array((0.24, 0.21, 0.18))
+LUXEL = 4.0
 PAGE = 128
 
 class Box:
-    def __init__(self, x0, y0, z0, x1, y1, z1, tex, clip=False):
+    def __init__(self, x0, y0, z0, x1, y1, z1, tex, clip=False, detail=False):
         self.mn = np.array((min(x0, x1), min(y0, y1), min(z0, z1)), float)
         self.mx = np.array((max(x0, x1), max(y0, y1), max(z0, z1)), float)
         self.tex = tex
         self.clip = clip          # invisible player blocker
         self.sky = tex == SKY
+        self.detail = detail      # seen but not collided with: trim, ribs, frames
 
 class Map:
     def __init__(self, name, half_x, half_y, floor_tex):
@@ -33,6 +34,12 @@ class Map:
         self.boxes.append(Box(x0, y0, z0, x1, y1, z1, t, clip))
         if mirror:     # rotate 180 degrees so both teams get the same ground
             self.boxes.append(Box(-x1, -y1, z0, -x0, -y0, z1, t, clip))
+
+    def deco(self, x0, y0, z0, x1, y1, z1, tex, mirror=False):
+        t = 'textures/hl/' + tex
+        self.boxes.append(Box(x0, y0, z0, x1, y1, z1, t, detail=True))
+        if mirror:
+            self.boxes.append(Box(-x1, -y1, z0, -x0, -y0, z1, t, detail=True))
 
     def spawn(self, x, y, angle, z=0, mirror=True):
         self.spawns.append((x, y, z + 25, angle))
@@ -66,7 +73,7 @@ class Map:
 # -------------------------------------------------------------------- lighting
 class Tracer:
     def __init__(self, boxes):
-        solid = [b for b in boxes if not b.clip and not b.sky]
+        solid = [b for b in boxes if not b.clip and not b.sky and not b.detail]
         self.mn = np.array([b.mn for b in solid]); self.mx = np.array([b.mx for b in solid])
 
     def blocked(self, origins, direction, maxdist, mn=None, mx=None):
@@ -100,11 +107,14 @@ class Tracer:
         if near.any():
             for d in dirs:
                 occ += self.blocked(o, d, 100, self.mn[near], self.mx[near])
-        ao = 1 - occ / len(dirs) * 0.72
+        ao = 1 - occ / len(dirs) * 0.6
         ndl = max(0.0, float(normal @ SUN))
         sun = np.zeros(n)
         if ndl > 0:
-            sun = (~self.blocked(o, SUN, 4000)) * ndl
+            side = np.cross(SUN, (0, 0, 1.0)); side /= np.linalg.norm(side); up = np.cross(side, SUN)
+            for du, dv in ((0, 0), (1, 0.4), (-0.4, 1), (-1, -0.4), (0.4, -1)):
+                d = SUN + (side * du + up * dv) * 0.018
+                sun += (~self.blocked(o, d / np.linalg.norm(d), 4000)) * ndl / 5
         sky = SKY_COL * (0.72 + 0.28 * max(-0.4, float(normal[2])))
         col = (sky + BOUNCE) * ao[:, None] + SUN_COL * sun[:, None]
         return col
@@ -173,7 +183,7 @@ def tonemap(c):
 
 # -------------------------------------------------------------------- navigation
 def build_nav(m, spacing=112):
-    boxes = [b for b in m.boxes if not b.sky]
+    boxes = [b for b in m.boxes if not b.sky and not b.detail]
     mn = np.array([b.mn for b in boxes]); mx = np.array([b.mx for b in boxes])
 
     def footprint(x, y, r=15.0):
@@ -264,6 +274,8 @@ def compile_map(m, outpath):
 
     brushes, sides = [], []
     for b in boxes:
+        if b.detail:
+            continue
         sh = box_shader(b)
         first = len(sides)
         for ax in range(3):
@@ -301,7 +313,9 @@ def compile_map(m, outpath):
             lmst = [((lx + 0.5) / PAGE, (ly + 0.5) / PAGE), ((lx + w - 0.5) / PAGE, (ly + 0.5) / PAGE),
                     ((lx + w - 0.5) / PAGE, (ly + h - 0.5) / PAGE), ((lx + 0.5) / PAGE, (ly + h - 0.5) / PAGE)]
         for k, p in enumerate(corners):
-            st = (p[u] / 128.0, -p[v] / 128.0) if ax < 2 else (p[0] / 128.0, -p[1] / 128.0)
+            rep = 256.0 if b.tex.endswith(('asphalt', 'dirt')) else 128.0
+            flip = s if ax == 0 else -s      # keep lettering readable from outside
+            st = (flip * p[u] / rep, -p[v] / rep) if ax < 2 else (p[0] / rep, -p[1] / rep)
             verts.append(struct.pack('<3f2f2f3f4B', *p, *st, *lmst[k], *normal, 255, 255, 255, 255))
         vecs = [0.0] * 9; vecs[6:9] = normal
         surfs.append(struct.pack('<12i3f9f2i', box_shader(b), -1, 1, nverts, 4, len(indexes), 6,
@@ -312,13 +326,14 @@ def compile_map(m, outpath):
         surf_bounds.append((cs.min(0), cs.max(0)))
 
     # ---- tree
-    mn = np.array([b.mn for b in boxes]); mx = np.array([b.mx for b in boxes])
+    solid_boxes = [b for b in boxes if not b.detail]
+    mn = np.array([b.mn for b in solid_boxes]); mx = np.array([b.mx for b in solid_boxes])
     sb0 = np.array([a for a, _ in surf_bounds]); sb1 = np.array([c for _, c in surf_bounds])
     nodes, leafs, leafsurfaces, leafbrushes = [], [], [], []
 
     def add_leaf(lo, hi):
         touching = np.nonzero(np.all((mn < hi - 0.01) & (mx > lo + 0.01), axis=1))[0]
-        solid = any(not boxes[i].clip and np.all(mn[i] <= lo + 0.01) and np.all(mx[i] >= hi - 0.01) for i in touching)
+        solid = any(not solid_boxes[i].clip and np.all(mn[i] <= lo + 0.01) and np.all(mx[i] >= hi - 0.01) for i in touching)
         brush_ids = np.nonzero(np.all((mn <= hi + 0.01) & (mx >= lo - 0.01), axis=1))[0]
         surf_ids = [] if solid else np.nonzero(np.all((sb0 <= hi + 0.1) & (sb1 >= lo - 0.1), axis=1))[0]
         leafs.append(struct.pack('<12i', -1 if solid else 0, -1 if solid else 0,
@@ -353,7 +368,7 @@ def compile_map(m, outpath):
         return idx
 
     wmin = mn.min(0); wmax = mx.max(0)
-    split(wmin - 16, wmax + 16, np.arange(len(boxes)))
+    split(wmin - 16, wmax + 16, np.arange(len(solid_boxes)))
 
     # ---- light grid for models
     size = np.array((64.0, 64.0, 128.0))
@@ -362,14 +377,14 @@ def compile_map(m, outpath):
     gz, gy, gx = np.meshgrid(*(np.arange(bounds[i]) for i in (2, 1, 0)), indexing='ij')
     pts = origin + np.stack((gx.ravel(), gy.ravel(), gz.ravel()), 1) * size
     inside = np.zeros(len(pts), bool)
-    for b in boxes:
+    for b in solid_boxes:
         if not b.clip:
             inside |= np.all((pts > b.mn - 0.1) & (pts < b.mx + 0.1), axis=1)
     pts2 = pts.copy(); pts2[inside, 2] += 40
     sunny = ~tracer.blocked(pts2, SUN, 4000)
     lat = int(round(math.acos(SUN[2]) * 255 / (2 * math.pi))) & 255
     lng = int(round(math.atan2(SUN[1], SUN[0]) * 255 / (2 * math.pi))) & 255
-    amb = tonemap(SKY_COL * 0.75 + BOUNCE)
+    amb = tonemap(SKY_COL * 0.95 + BOUNCE * 1.6)
     grid = bytearray()
     for i in range(len(pts)):
         direct = tonemap(SUN_COL * (0.85 if sunny[i] else 0.12))
@@ -408,6 +423,70 @@ def container(m, x, y, along, color, z=0, mirror=True):
 
 def crate(m, x, y, s=40, z=0, mirror=True):
     m.box(x - s / 2, y - s / 2, z, x + s / 2, y + s / 2, z + s, 'crate', mirror)
+
+def dress_container(m, b):
+    """corner posts, rails and locking bars so containers read as containers"""
+    x0, y0, z0 = b.mn; x1, y1, z1 = b.mx
+    for px in (x0 - 2, x1 - 5):
+        for py in (y0 - 2, y1 - 5):
+            m.deco(px, py, z0, px + 7, py + 7, z1 + 2, 'trim')
+    for za, zb in ((z0, z0 + 6), (z1 - 5, z1 + 2)):
+        m.deco(x0 + 5, y0 - 2, za, x1 - 5, y0, zb, 'trim'); m.deco(x0 + 5, y1, za, x1 - 5, y1 + 2, zb, 'trim')
+        m.deco(x0 - 2, y0 + 5, za, x0, y1 - 5, zb, 'trim'); m.deco(x1, y0 + 5, za, x1 + 2, y1 - 5, zb, 'trim')
+    along_x = x1 - x0 > y1 - y0
+    for k in (0.2, 0.38, 0.62, 0.8):       # door locking bars on both ends
+        if along_x:
+            y = y0 + (y1 - y0) * k
+            for xa in (x0 - 2.5, x1):
+                m.deco(xa, y - 1.2, z0 + 6, xa + 2.5, y + 1.2, z1 - 5, 'metal')
+                m.deco(xa - 0.5, y - 5, z0 + 38, xa + 3, y + 1.2, z0 + 41, 'metal')
+        else:
+            x = x0 + (x1 - x0) * k
+            for ya in (y0 - 2.5, y1):
+                m.deco(x - 1.2, ya, z0 + 6, x + 1.2, ya + 2.5, z1 - 5, 'metal')
+                m.deco(x - 5, ya - 0.5, z0 + 38, x + 1.2, ya + 3, z0 + 41, 'metal')
+
+def dress(m):
+    hx, hy = m.hx, m.hy
+    for b in list(m.boxes):
+        t = b.tex.rsplit('/', 1)[-1]
+        size = b.mx - b.mn
+        if b.detail or b.clip:
+            continue
+        if t.startswith('container_'):
+            dress_container(m, b)
+        elif t == 'crate':
+            s = size[0]
+            for px in (b.mn[0] - 1, b.mx[0] - 3):
+                for py in (b.mn[1] - 1, b.mx[1] - 3):
+                    m.deco(px, py, b.mn[2], px + 4, py + 4, b.mx[2] + 1, 'trim')
+        elif t in ('plaster', 'brick', 'concrete') and size[2] > 60 and min(size[0], size[1]) <= 34 and max(size[0], size[1]) >= 64:
+            if abs(b.mn[0]) >= hx or abs(b.mn[1]) >= hy or abs(b.mx[0]) > hx or abs(b.mx[1]) > hy:
+                continue
+            # coping along the top of free standing walls
+            m.deco(b.mn[0] - 3, b.mn[1] - 3, b.mx[2], b.mx[0] + 3, b.mx[1] + 3, b.mx[2] + 5, 'concrete')
+        elif t == 'roof' and size[0] > 100:
+            x0, y0, _ = b.mn; x1, y1, z = b.mx
+            za = b.mn[2]
+            for a in ((x0 - 6, y0 - 6, x1 + 6, y0), (x0 - 6, y1, x1 + 6, y1 + 6), (x0 - 6, y0, x0, y1), (x1, y0, x1 + 6, y1)):
+                m.deco(a[0], a[1], za, a[2], a[3], z - 0.5, 'trim')
+    # perimeter wall: plinth, pilasters and coping
+    wall_top = 208
+    m.deco(-hx, -hy, 0, hx, -hy + 5, 14, 'concrete'); m.deco(-hx, hy - 5, 0, hx, hy, 14, 'concrete')
+    m.deco(-hx, -hy + 5, 0, -hx + 5, hy - 5, 14, 'concrete'); m.deco(hx - 5, -hy + 5, 0, hx, hy - 5, 14, 'concrete')
+    m.deco(-hx, -hy, wall_top - 12, hx, -hy + 8, wall_top, 'concrete'); m.deco(-hx, hy - 8, wall_top - 12, hx, hy, wall_top, 'concrete')
+    m.deco(-hx, -hy + 8, wall_top - 12, -hx + 8, hy - 8, wall_top, 'concrete'); m.deco(hx - 8, -hy + 8, wall_top - 12, hx, hy - 8, wall_top, 'concrete')
+    for x in np.arange(-hx + 160, hx - 100, 320):
+        for ya, yb in ((-hy, -hy + 12), (hy - 12, hy)):
+            m.deco(x, ya, 14, x + 28, yb, wall_top - 12, 'concrete')
+    for y in np.arange(-hy + 160, hy - 100, 320):
+        for xa, xb in ((-hx, -hx + 12), (hx - 12, hx)):
+            m.deco(xa, y, 14, xb, y + 28, wall_top - 12, 'concrete')
+
+def lines(m, segs):
+    """painted ground markings"""
+    for x0, y0, x1, y1 in segs:
+        m.deco(x0, y0, 0, x1, y1, 0.4, 'paint', True)
 
 def depot():
     m = Map('depot', 1280, 960, 'asphalt')
@@ -450,6 +529,9 @@ def depot():
     for px, py in ((-920, 700), (-1280, 700), (-920, 944)):
         m.box(px, py, 0, px + 20, py + 16, 112, 'trim', True)
     m.box(-1184, 700, 128, -900, 708, 164, 'hazard', True)
+    lines(m, [(-1200, 196, -240, 204), (-240, -560, 700, -552), (-1000, -520, -992, -200), (420, 520, 428, 900),
+              (560, -240, 1180, -232)])
+    dress(m)
     for y, a in ((-800, 45), (-560, 20), (-200, 0), (120, 0), (440, 0), (880, -30)):
         m.spawn(-1190, y, a)
     m.spawn(-700, -860, 60); m.spawn(-250, 880, -60)
@@ -510,6 +592,7 @@ def outpost():
         crate(m, c[0], c[1], c[2])
     for b in ((-800, 100, -660, 130), (600, 300, 632, 420), (-60, 640, 100, 668), (-1020, 800, -900, 830)):
         m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    dress(m)
     for x, y, a in ((-1120, -600, 20), (-1120, -200, 0), (-1120, 200, 0), (-1120, 800, -20), (-850, 1100, -70),
                     (-250, 1100, -90), (500, 1100, -90), (-640, 440, -90)):
         m.spawn(x, y, a)

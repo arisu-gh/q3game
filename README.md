@@ -48,7 +48,7 @@ A dedicated server is included: `hardline-server +set g_gametype 3 +map depot`
 - `engine/` ioquake3 source (lightly changed: name, defaults, anti-aliasing fallback)
 - `src/` game, client and menu code
 - `data/` textures, models, sounds and maps
-- `tools/` generators for `data/` (`python3 tools/make_data.py`, needs numpy and Pillow)
+- `tools/` generators for `data/` (`python3 tools/make_data.py`, needs numpy, Pillow and the DejaVu fonts)
 
 ## Licence
 

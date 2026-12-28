@@ -472,6 +472,23 @@ void ClientCommand( int clientNum ) {
 		}
 	} else if ( !Q_stricmp( cmd, "score" ) ) {
 		G_SendScores( ent );
+	} else if ( !Q_stricmp( cmd, "setviewpos" ) && trap_Cvar_VariableIntegerValue( "sv_cheats" ) ) {
+		// x y z yaw [pitch], for framing screenshots
+		vec3_t	angles;
+		int		i;
+
+		for ( i = 0 ; i < 3 ; i++ ) {
+			trap_Argv( i + 1, arg, sizeof( arg ) );
+			ent->client->ps.origin[i] = atof( arg );
+		}
+		VectorClear( ent->client->ps.velocity );
+		trap_Argv( 4, arg, sizeof( arg ) );
+		VectorSet( angles, 0, atof( arg ), 0 );
+		trap_Argv( 5, arg, sizeof( arg ) );
+		angles[PITCH] = atof( arg );
+		for ( i = 0 ; i < 3 ; i++ ) {
+			ent->client->ps.delta_angles[i] = ANGLE2SHORT( angles[i] ) - ent->client->cmd.angles[i];
+		}
 	} else if ( !Q_stricmp( cmd, "team" ) ) {
 		trap_Argv( 1, arg, sizeof( arg ) );
 		if ( arg[0] == 's' ) {

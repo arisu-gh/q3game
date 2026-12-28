@@ -446,4 +446,9 @@ void G_BotThink( gentity_t *ent ) {
 
 	cmd->angles[PITCH] = ANGLE2SHORT( bs->pitch ) - ps->delta_angles[PITCH];
 	cmd->angles[YAW] = ANGLE2SHORT( bs->yaw ) - ps->delta_angles[YAW];
+	// cheat only: hold bots still to look at them
+	if ( trap_Cvar_VariableIntegerValue( "hl_botfreeze" ) && trap_Cvar_VariableIntegerValue( "sv_cheats" ) ) {
+		cmd->forwardmove = cmd->rightmove = cmd->upmove = 0;
+		cmd->buttons = 0;
+	}
 }
