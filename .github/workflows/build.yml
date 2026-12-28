@@ -2,26 +2,17 @@ name: build
 on: [push, workflow_dispatch]
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL2
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --config Release --parallel
+      - run: cmake --build build --parallel
       # tar keeps the executable bits that a plain artifact upload would lose
       - name: Package
-        shell: bash
-        run: |
-          cd build/Release
-          if [ "$RUNNER_OS" = Windows ]; then 7z a ../../hardline-windows.zip . -xr!*.lib -xr!*.exp
-          else tar czf ../../hardline-$(echo $RUNNER_OS | tr A-Z a-z).tar.gz .; fi
+        run: tar czf hardline-linux.tar.gz -C build/Release .
       - uses: actions/upload-artifact@v4
         with:
-          name: hardline-${{ runner.os }}
-          path: hardline-*
+          name: hardline-linux
+          path: hardline-linux.tar.gz

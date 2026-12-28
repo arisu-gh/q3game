@@ -290,6 +290,7 @@ static void PlayMenu( void ) {
 	Draw_Text( 40, 126, 10, colDim, "MODE", 0 );
 	if ( Button( 170, 120, 134, 24, "FREE FOR ALL", mode == 0 ) ) { mode = 0; limit = 30; }
 	if ( Button( 306, 120, 134, 24, "TEAM DEATHMATCH", mode == 1 ) ) { mode = 1; limit = 50; }
+	if ( Button( 442, 120, 110, 24, "GUN GAME", mode == 2 ) ) mode = 2;
 
 	d = Stepper( 40, 154, "MAP", mapTitles[mapIndex] );
 	mapIndex = ( mapIndex + d + NUM_MAPS ) % NUM_MAPS;
@@ -300,7 +301,14 @@ static void PlayMenu( void ) {
 	if ( bots > 15 ) bots = 15;
 	d = skill + Stepper( 40, 226, "BOT SKILL", skill == 1 ? "Recruit" : skill == 2 ? "Regular" : "Veteran" );
 	skill = d < 1 ? 1 : d > 3 ? 3 : d;
-	limit += 5 * Stepper( 40, 252, "SCORE LIMIT", va( "%i", limit ) );
+	if ( mode == 2 ) {
+		d = (int)trap_Cvar_VariableValue( "hl_ggKills" );
+		if ( d < 1 ) d = 2;
+		d += Stepper( 40, 252, "KILLS PER LEVEL", va( "%i", d ) );
+		trap_Cvar_Set( "hl_ggKills", va( "%i", d < 1 ? 1 : d > 5 ? 5 : d ) );
+	} else {
+		limit += 5 * Stepper( 40, 252, "SCORE LIMIT", va( "%i", limit ) );
+	}
 	if ( limit < 5 ) limit = 5;
 	if ( limit > 200 ) limit = 200;
 	minutes += Stepper( 40, 278, "TIME LIMIT", va( "%i min", minutes ) );
@@ -309,7 +317,7 @@ static void PlayMenu( void ) {
 
 	if ( Button( 40, 330, 190, 34, "DEPLOY", qtrue ) ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, va( "g_gametype %i; hl_bots %i; hl_skill %i; fraglimit %i; timelimit %i; map %s\n",
-			mode ? GT_TEAM : GT_FFA, bots, skill, limit, minutes, maps[mapIndex] ) );
+			mode == 1 ? GT_TEAM : mode == 2 ? GT_GUNGAME : GT_FFA, bots, skill, limit, minutes, maps[mapIndex] ) );
 		SetMenu( M_NONE );
 	}
 	if ( Button( 240, 330, 100, 34, "BACK", qfalse ) ) Back();

@@ -7,6 +7,44 @@ qboolean G_OnSameTeam( gentity_t *a, gentity_t *b ) {
 	return a->client->team == b->client->team;
 }
 
+static void ChangeLevel( gentity_t *ent, int delta ) {
+	int		*level_ = &ent->client->ps.persistant[PERS_SCORE];
+
+	ent->client->ps.persistant[PERS_GG_KILLS] = 0;
+	*level_ += delta;
+	if ( *level_ < 0 ) {
+		*level_ = 0;
+	}
+	// the new weapon goes straight into the player's hands
+	if ( *level_ < NUM_GG_LEVELS && ent->health > 0 ) {
+		GiveLoadout( ent );
+	}
+}
+
+// a knife kill takes a level off the victim, and so does killing yourself
+static void GunGameKill( gentity_t *self, gentity_t *attacker, int mod ) {
+	gclient_t	*cl;
+
+	if ( attacker == self ) {
+		ChangeLevel( self, -1 );
+		return;
+	}
+	cl = attacker->client;
+	if ( mod == MOD_GAUNTLET ) {
+		ChangeLevel( self, -1 );
+	}
+	// the last level is a single knife kill
+	if ( cl->ps.persistant[PERS_SCORE] >= NUM_GG_LEVELS - 1 ) {
+		if ( mod == MOD_GAUNTLET ) {
+			ChangeLevel( attacker, 1 );
+		}
+		return;
+	}
+	if ( ++cl->ps.persistant[PERS_GG_KILLS] >= g_ggKills.integer ) {
+		ChangeLevel( attacker, 1 );
+	}
+}
+
 static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	gentity_t	*ev, *body;
 	int			killer, points;
@@ -31,7 +69,10 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	} else if ( G_OnSameTeam( self, attacker ) ) {
 		points = -1;
 	}
-	if ( !level.intermission ) {
+	if ( !level.intermission && g_gametype.integer == GT_GUNGAME ) {
+		GunGameKill( self, attacker, mod );
+		self->client->deaths++;
+	} else if ( !level.intermission ) {
 		attacker->client->ps.persistant[PERS_SCORE] += points;
 		if ( g_gametype.integer == GT_TEAM ) {
 			level.teamScores[attacker->client->team] += points;
@@ -265,15 +306,13 @@ static int WeaponMod( int weapon ) {
 	}
 }
 
-static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right, vec3_t up, float spread ) {
+static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right, vec3_t up, float spread, int weapon ) {
 	const weaponDef_t	*w;
 	trace_t				tr;
 	vec3_t				end, dir, normal;
 	float				r, a, dist, damage, scale, head;
 	gentity_t			*hit, *ev;
-	int					weapon;
 
-	weapon = ent->client->ps.weapon;
 	w = &bg_weapons[weapon];
 
 	r = tan( DEG2RAD( spread ) ) * random();
@@ -334,9 +373,11 @@ void FireWeapon( gentity_t *ent ) {
 	vec3_t				muzzle, forward, right, up;
 	const weaponDef_t	*w;
 	float				spread;
-	int					i;
+	int					i, weapon;
 
-	w = &bg_weapons[ent->client->ps.weapon];
+	// a kill can swap the weapon in Gun Game before the last pellet is traced
+	weapon = ent->client->ps.weapon;
+	w = &bg_weapons[weapon];
 	EyeAxis( ent, muzzle, forward, right, up );
 	// the bloom from this very shot should not widen it
 	i = ent->client->ps.stats[STAT_BLOOM];
@@ -349,7 +390,7 @@ void FireWeapon( gentity_t *ent ) {
 
 	G_Rewind( ent, ent->client->cmd.serverTime );
 	for ( i = 0 ; i < w->pellets ; i++ ) {
-		FireBullet( ent, muzzle, forward, right, up, spread );
+		FireBullet( ent, muzzle, forward, right, up, spread, weapon );
 	}
 	G_Restore();
 }

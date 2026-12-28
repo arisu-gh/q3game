@@ -6,6 +6,7 @@ gentity_t		g_entities[MAX_GENTITIES];
 gclient_t		g_clients[MAX_CLIENTS];
 
 vmCvar_t	g_gametype, g_fraglimit, g_timelimit, g_maxclients;
+vmCvar_t	g_ggKills;
 vmCvar_t	g_bots, g_botSkill, g_gravity, g_speed, g_friendlyFire;
 
 static void G_InitGame( int levelTime, int randomSeed, int restart );
@@ -83,6 +84,7 @@ void QDECL Com_Printf( const char *msg, ... ) {
 
 static void G_RegisterCvars( void ) {
 	trap_Cvar_Register( &g_gametype, "g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH );
+	trap_Cvar_Register( &g_ggKills, "hl_ggKills", "2", CVAR_SERVERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &g_fraglimit, "fraglimit", "30", CVAR_SERVERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &g_timelimit, "timelimit", "10", CVAR_SERVERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &g_maxclients, "sv_maxclients", "16", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );
@@ -94,6 +96,7 @@ static void G_RegisterCvars( void ) {
 }
 
 static void G_UpdateCvars( void ) {
+	trap_Cvar_Update( &g_ggKills );
 	trap_Cvar_Update( &g_fraglimit );
 	trap_Cvar_Update( &g_timelimit );
 	trap_Cvar_Update( &g_bots );
@@ -168,7 +171,8 @@ static void G_InitGame( int levelTime, int randomSeed, int restart ) {
 	level.time = level.startTime = levelTime;
 
 	G_RegisterCvars();
-	if ( g_gametype.integer != GT_FFA && g_gametype.integer != GT_TEAM ) {
+	if ( g_gametype.integer != GT_FFA && g_gametype.integer != GT_TEAM
+		&& g_gametype.integer != GT_GUNGAME ) {
 		trap_Cvar_Set( "g_gametype", "0" );
 		g_gametype.integer = GT_FFA;
 	}
@@ -347,6 +351,7 @@ static void G_NewMatch( void ) {
 			continue;
 		}
 		g_clients[i].ps.persistant[PERS_SCORE] = 0;
+		g_clients[i].ps.persistant[PERS_GG_KILLS] = 0;
 		g_clients[i].deaths = 0;
 		if ( g_clients[i].team != TEAM_SPECTATOR ) {
 			ClientSpawn( &g_entities[i] );
@@ -365,7 +370,15 @@ static void G_CheckExitRules( void ) {
 		}
 		return;
 	}
-	if ( g_fraglimit.integer > 0 ) {
+	if ( g_gametype.integer == GT_GUNGAME ) {
+		for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+			cl = &g_clients[i];
+			if ( cl->connected == 2 && cl->ps.persistant[PERS_SCORE] >= NUM_GG_LEVELS ) {
+				G_EndMatch( va( "%s^7 wins", cl->name ) );
+				return;
+			}
+		}
+	} else if ( g_fraglimit.integer > 0 ) {
 		if ( g_gametype.integer == GT_TEAM ) {
 			if ( level.teamScores[TEAM_RED] >= g_fraglimit.integer ) {
 				G_EndMatch( "Red team wins" );

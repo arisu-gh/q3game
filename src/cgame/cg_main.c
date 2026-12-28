@@ -5,7 +5,7 @@ cg_t		cg;
 cgs_t		cgs;
 centity_t	cg_entities[MAX_GENTITIES];
 media_t		media;
-vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers;
+vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
 static qboolean CG_ConsoleCommand( void );
@@ -105,6 +105,7 @@ static void CG_ParseServerinfo( void ) {
 	cgs.gametype = atoi( Info_ValueForKey( info, "g_gametype" ) );
 	cgs.fraglimit = atoi( Info_ValueForKey( info, "fraglimit" ) );
 	cgs.timelimit = atoi( Info_ValueForKey( info, "timelimit" ) );
+	cgs.ggKills = atoi( Info_ValueForKey( info, "hl_ggKills" ) );
 	cgs.maxclients = atoi( Info_ValueForKey( info, "sv_maxclients" ) );
 	Q_strncpyz( cgs.mapname, Info_ValueForKey( info, "mapname" ), sizeof( cgs.mapname ) );
 }
@@ -193,6 +194,7 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	trap_Cvar_Register( &cg_sensAds, "cg_adsSensitivity", "1.0", CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_loadout, "hl_loadout", "0 0 2", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_tracers, "cg_tracers", "1", CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_draw2D, "cg_draw2D", "1", 0 );
 
 	trap_GetGlconfig( &cgs.glconfig );
 	trap_GetGameState( &cgs.gameState );
@@ -603,6 +605,12 @@ static void CG_Frame( int serverTime ) {
 		cg.damageTime = 0;
 		cg.deathTime = 0;
 		trap_S_StartLocalSound( media.spawn, CHAN_LOCAL );
+	}
+
+	// Gun Game swaps weapons under us: never keep asking for one we lost
+	if ( cg.snap->ps.stats[STAT_HEALTH] > 0 && cg.weaponSelect < WP_GRENADE
+		&& !( cg.snap->ps.stats[STAT_WEAPONS] & ( 1 << cg.weaponSelect ) ) ) {
+		cg.weaponSelect = cg.snap->ps.stats[STAT_PRIMARY];
 	}
 
 	CG_DrawScene();

@@ -145,13 +145,41 @@ static void SetViewAngle( gentity_t *ent, vec3_t angle ) {
 	VectorCopy( angle, ent->client->ps.viewangles );
 }
 
-static void GiveLoadout( gentity_t *ent ) {
+// Gun Game: a knife and whatever the current level hands out
+static void GiveLevelWeapon( gentity_t *ent ) {
+	gclient_t	*cl;
+	int			level_, w;
+
+	cl = ent->client;
+	level_ = cl->ps.persistant[PERS_SCORE];
+	if ( level_ < 0 ) level_ = 0;
+	if ( level_ >= NUM_GG_LEVELS ) level_ = NUM_GG_LEVELS - 1;
+	w = bg_ggLadder[level_];
+
+	cl->ps.stats[STAT_WEAPONS] = ( 1 << WP_KNIFE ) | ( 1 << w );
+	cl->ps.stats[STAT_PRIMARY] = w;
+	cl->ps.stats[STAT_SECONDARY] = w;
+	cl->ps.stats[STAT_PERK] = NUM_PERKS;		// none
+	cl->ps.ammo[w] = bg_weapons[w].mag;
+	cl->ps.stats[STAT_RESERVE_PRI] = cl->ps.stats[STAT_RESERVE_SEC] = bg_weapons[w].reserve;
+	cl->ps.stats[STAT_GRENADES] = 0;
+	cl->ps.stats[STAT_BLOOM] = 0;
+	cl->ps.weapon = w;
+	cl->ps.weaponstate = WEAPON_RAISING;
+	cl->ps.weaponTime = 250;
+}
+
+void GiveLoadout( gentity_t *ent ) {
 	gclient_t			*cl;
 	char				userinfo[MAX_INFO_STRING];
 	int					p, s, perk, primary, secondary, mult;
 	const weaponDef_t	*w;
 
 	cl = ent->client;
+	if ( g_gametype.integer == GT_GUNGAME ) {
+		GiveLevelWeapon( ent );
+		return;
+	}
 	if ( cl->isBot ) {
 		p = rand() % NUM_PRIMARIES;
 		s = rand() % NUM_SECONDARIES;

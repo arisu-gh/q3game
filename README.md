@@ -1,23 +1,24 @@
 # HARDLINE
 
 A modern military arena shooter built on [ioquake3](https://ioquake3.org), the GPL
-Quake III engine. Loadouts, aiming down sights, Team Deathmatch, Free For All and bots.
+Quake III engine. Loadouts, aiming down sights, Team Deathmatch, Free For All, Gun Game and bots.
 
 Everything is in this repository: engine, game code and game data.
 **No Quake III Arena files are needed.**
 
+Linux only.
+
 ## Get a ready-made build
 
-Open the **Actions** tab, pick the latest green **build** run, and download the
-artifact for your system. Unpack it and run `play-hardline`.
+Open the **Actions** tab, pick the latest green **build** run, and download
+`hardline-linux`. Unpack it and run `./play-hardline`.
 
 ## Build it yourself
 
-| System | Needs | Command |
-|---|---|---|
-| Linux | compiler, CMake 3.25+, SDL2 headers (`sudo apt install build-essential cmake libsdl2-dev`) | `./build.sh` |
-| macOS | Xcode command line tools, CMake | `./build.sh` |
-| Windows | Visual Studio with C++, CMake | `build.bat` |
+You need a compiler, CMake 3.25+ and the SDL2 headers
+(`sudo apt install build-essential cmake libsdl2-dev`), then:
+
+    ./build.sh
 
 The game lands in `build/Release/`. Run `play-hardline` from there.
 
@@ -41,7 +42,13 @@ The game lands in `build/Release/`. Run `play-hardline` from there.
 
 Choose **Play** to host (bots fill the empty slots) or **Join** to connect to an address.
 A dedicated server is included: `hardline-server +set g_gametype 3 +map depot`
-(`g_gametype` 0 is Free For All, 3 is Team Deathmatch).
+(`g_gametype` 0 is Free For All, 1 is Gun Game, 3 is Team Deathmatch).
+
+## Gun Game
+
+Everyone climbs the same ladder: M9, .44 Magnum, shotgun, SMG, carbine, LMG,
+sniper, knife. Two kills move you up (`hl_ggKills`), and one knife kill on the
+last level wins. A knife kill costs the victim a level, as does killing yourself.
 
 ## Layout
 

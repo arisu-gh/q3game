@@ -233,7 +233,9 @@ static void StatusBar( void ) {
 			Draw_Text( scr_w / 2, 268, 9, colAccent, "[R] RELOAD", 1 );
 		}
 	}
-	Draw_Text( right - 182, 424, 8, colDim, "FRAG [G]", 0 );
+	if ( cgs.gametype != GT_GUNGAME ) {
+		Draw_Text( right - 182, 424, 8, colDim, "FRAG [G]", 0 );
+	}
 	for ( i = 0 ; i < ps->stats[STAT_GRENADES] ; i++ ) {
 		Draw_Rect( right - 182 + i * 9, 440, 6, 12, colAccent );
 	}
@@ -251,6 +253,20 @@ static void ScoreHeader( void ) {
 	}
 	if ( msec < 0 ) msec = 0;
 	Com_sprintf( clock, sizeof( clock ), "%i:%02i", msec / 60000, ( msec / 1000 ) % 60 );
+	if ( cgs.gametype == GT_GUNGAME ) {
+		int		lv = cg.snap->ps.persistant[PERS_SCORE] + 1;
+		int		top = cgs.scores1 + 1;
+
+		if ( lv > NUM_GG_LEVELS ) lv = NUM_GG_LEVELS;
+		if ( top > NUM_GG_LEVELS ) top = NUM_GG_LEVELS;
+		Draw_Rect( cx - 100, 8, 200, 56, colPanel );
+		Draw_Text( cx, 11, 11, colWhite, clock, 1 );
+		Draw_Text( cx, 26, 11, colAccent, va( "LEVEL %i OF %i", lv, NUM_GG_LEVELS ), 1 );
+		Draw_Text( cx, 40, 8, colWhite, va( "%s  %i/%i KILLS", bg_weapons[bg_ggLadder[lv - 1]].name,
+			cg.snap->ps.persistant[PERS_GG_KILLS], lv == NUM_GG_LEVELS ? 1 : cgs.ggKills ), 1 );
+		Draw_Text( cx, 52, 7, colDim, va( "LEADER ON LEVEL %i", top ), 1 );
+		return;
+	}
 	Draw_Rect( cx - 70, 8, 140, 30, colPanel );
 	Draw_Text( cx, 11, 11, colWhite, clock, 1 );
 	Draw_Text( cx, 26, 7, colDim, va( "%s TO %i", cgs.gametype == GT_TEAM ? "TDM" : "FFA", cgs.fraglimit ), 1 );
@@ -296,7 +312,7 @@ static float TeamList( float y, int team, const float *color, const char *title 
 	x = scr_w / 2 - 170;
 	Draw_Rect( x, y, 340, 16, color );
 	Draw_Text( x + 6, y + 3, 10, colWhite, title, 0 );
-	Draw_Text( x + 264, y + 3, 9, colWhite, "K", 2 );
+	Draw_Text( x + 264, y + 3, 9, colWhite, cgs.gametype == GT_GUNGAME ? "LEVEL" : "K", 2 );
 	Draw_Text( x + 328, y + 3, 9, colWhite, "D", 2 );
 	y += 18;
 	for ( i = 0 ; i < cg.numScores ; i++ ) {
@@ -311,7 +327,8 @@ static float TeamList( float y, int team, const float *color, const char *title 
 			Draw_Rect( x, y, 340, 13, hl );
 		}
 		Draw_Text( x + 6, y + 2, 9, colWhite, ci->name, 0 );
-		Draw_Text( x + 264, y + 2, 9, colWhite, va( "%i", ci->score ), 2 );
+		Draw_Text( x + 264, y + 2, 9, colWhite, va( "%i", cgs.gametype != GT_GUNGAME ? ci->score
+			: ci->score >= NUM_GG_LEVELS ? NUM_GG_LEVELS : ci->score + 1 ), 2 );
 		Draw_Text( x + 328, y + 2, 9, colDim, va( "%i", ci->deaths ), 2 );
 		y += 14;
 	}
@@ -350,7 +367,7 @@ static void Scoreboard( void ) {
 		y = TeamList( y, TEAM_RED, red, va( "RED  %i", cgs.scores1 ) );
 		TeamList( y, TEAM_BLUE, blue, va( "BLUE  %i", cgs.scores2 ) );
 	} else {
-		TeamList( y, -1, grey, "FREE FOR ALL" );
+		TeamList( y, -1, grey, cgs.gametype == GT_GUNGAME ? "GUN GAME" : "FREE FOR ALL" );
 	}
 	if ( over[0] ) {
 		Draw_Text( scr_w / 2, 445, 9, colDim, "Next match starting...", 1 );
@@ -364,6 +381,10 @@ void CG_DrawHud( void ) {
 	if ( !initialized ) {
 		Draw_Init( cgs.glconfig.vidWidth, cgs.glconfig.vidHeight );
 		initialized = 1;
+	}
+	trap_Cvar_Update( &cg_draw2D );
+	if ( !cg_draw2D.integer ) {
+		return;
 	}
 	over = CG_ConfigString( CS_INTERMISSION )[0] != 0;
 	dead = cg.snap->ps.stats[STAT_HEALTH] <= 0;
@@ -388,7 +409,7 @@ void CG_DrawHud( void ) {
 		Draw_Text( scr_w / 2, 110, 13, colWhite, cg.centerText, 1 );
 	}
 	if ( dead && cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
-		Draw_Text( scr_w / 2, 340, 10, colDim, "Click to respawn   -   [L] change loadout", 1 );
+		Draw_Text( scr_w / 2, 340, 10, colDim, cgs.gametype == GT_GUNGAME ? "Click to respawn" : "Click to respawn   -   [L] change loadout", 1 );
 	}
 	if ( cg.showScores ) {
 		if ( cg.time - cg.scoresRequested > 1000 ) {

@@ -18,6 +18,10 @@ const weaponDef_t bg_weapons[WP_NUM_WEAPONS] = {
 const int bg_primaries[NUM_PRIMARIES] = { WP_AR, WP_SMG, WP_SHOTGUN, WP_SNIPER, WP_LMG };
 const int bg_secondaries[NUM_SECONDARIES] = { WP_PISTOL, WP_MAGNUM };
 
+const int bg_ggLadder[NUM_GG_LEVELS] = {
+	WP_PISTOL, WP_MAGNUM, WP_SHOTGUN, WP_SMG, WP_AR, WP_LMG, WP_SNIPER, WP_KNIFE
+};
+
 const char *bg_perkNames[NUM_PERKS] = { "Lightweight", "Bandolier", "Flak Vest", "Quick Hands" };
 const char *bg_perkDesc[NUM_PERKS] = {
 	"Move and sprint 10% faster",

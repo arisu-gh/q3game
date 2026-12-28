@@ -104,6 +104,7 @@ typedef struct {
 typedef struct {
 	gameState_t		gameState;
 	glconfig_t		glconfig;
+	int				ggKills;
 	int				gametype, fraglimit, timelimit, maxclients;
 	int				levelStartTime;
 	int				scores1, scores2;
@@ -126,7 +127,7 @@ extern cg_t			cg;
 extern cgs_t		cgs;
 extern centity_t	cg_entities[MAX_GENTITIES];
 extern media_t		media;
-extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers;
+extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
 
 const char	*CG_ConfigString( int index );
 void		CG_Printf( const char *fmt, ... );

@@ -102,6 +102,7 @@ extern gentity_t		g_entities[MAX_GENTITIES];
 extern gclient_t		g_clients[MAX_CLIENTS];
 
 extern vmCvar_t	g_gametype, g_fraglimit, g_timelimit, g_maxclients;
+extern vmCvar_t	g_ggKills;
 extern vmCvar_t	g_bots, g_botSkill, g_gravity, g_speed, g_friendlyFire;
 
 // g_main.c
@@ -119,6 +120,7 @@ void		ClientBegin( int clientNum );
 void		ClientUserinfoChanged( int clientNum );
 void		ClientDisconnect( int clientNum );
 void		ClientCommand( int clientNum );
+void		GiveLoadout( gentity_t *ent );
 void		ClientSpawn( gentity_t *ent );
 void		ClientThink_real( gentity_t *ent );
 void		ClientEndFrame( gentity_t *ent );

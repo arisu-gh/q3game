@@ -8,6 +8,11 @@
 
 #define FLAG_NADE_HELD	1
 
+// Gun Game takes the unused tournament slot. PERS_SCORE holds the level (0 based)
+#define GT_GUNGAME		GT_TOURNAMENT
+#define NUM_GG_LEVELS	8
+#define PERS_GG_KILLS	PERS_IMPRESSIVE_COUNT	// kills towards the next level
+
 #define BASE_SPEED		240
 #define BASE_HEALTH		100
 
@@ -43,6 +48,7 @@ typedef enum { PERK_LIGHTWEIGHT, PERK_BANDOLIER, PERK_VEST, PERK_QUICKHANDS, NUM
 extern const weaponDef_t	bg_weapons[];
 extern const int			bg_primaries[NUM_PRIMARIES];
 extern const int			bg_secondaries[NUM_SECONDARIES];
+extern const int			bg_ggLadder[NUM_GG_LEVELS];
 extern const char			*bg_perkNames[NUM_PERKS];
 extern const char			*bg_perkDesc[NUM_PERKS];
 extern const char			*bg_classNames[NUM_CLASSES];
