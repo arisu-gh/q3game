@@ -1,5 +1,5 @@
+build/
 obj/
 out/
 dist/
-*.pk3
 __pycache__/

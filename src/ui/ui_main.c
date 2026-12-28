@@ -330,8 +330,8 @@ static void StatBar( float x, float y, const char *label, float frac ) {
 	if ( frac > 1 ) frac = 1;
 	if ( frac < 0.04f ) frac = 0.04f;
 	Draw_Text( x, y, 8, colDim, label, 0 );
-	Draw_Rect( x + 62, y + 2, 100, 5, colShadow );
-	Draw_Rect( x + 62, y + 2, 100 * frac, 5, colAccent );
+	Draw_Rect( x + 62, y + 2, 66, 5, colShadow );
+	Draw_Rect( x + 62, y + 2, 66 * frac, 5, colAccent );
 }
 
 static void WeaponStats( float x, float y, int w ) {
