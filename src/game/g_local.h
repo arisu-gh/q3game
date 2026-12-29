@@ -51,6 +51,8 @@ struct gclient_s {
 	int			deaths;
 	int			enterTime;
 	int			lastKiller;
+	int			xp, prestige;		// only used to show a rank next to the name
+	qboolean	headshot;			// set by the shot that is being applied
 
 	int			damageTaken;
 	vec3_t		damageFrom;
@@ -113,6 +115,8 @@ gentity_t	*G_TempEntity( vec3_t origin, int event );
 void		G_SetOrigin( gentity_t *ent, vec3_t origin );
 void		G_CalculateRanks( void );
 void		G_SendScores( gentity_t *ent );
+
+void		G_GiveXP( gentity_t *ent, int amount, const char *reason );
 
 // g_client.c
 char		*ClientConnect( int clientNum, qboolean firstTime, qboolean isBot );

@@ -748,3 +748,4 @@ qboolean	BG_PlayerTouchesItem( playerState_t *ps, entityState_t *item, int atTim
 
 
 #include "hl_weapons.h"
+#include "hl_rank.h"

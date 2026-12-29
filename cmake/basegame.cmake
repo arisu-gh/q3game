@@ -2,7 +2,7 @@
 include(utils/qvm_tools)
 
 set(HL ${CMAKE_SOURCE_DIR}/src)
-set(HL_COMMON ${HL}/shared/hl_weapons.c ${HL}/q3/bg_lib.c ${HL}/q3/q_math.c ${HL}/q3/q_shared.c)
+set(HL_COMMON ${HL}/shared/hl_weapons.c ${HL}/shared/hl_rank.c ${HL}/q3/bg_lib.c ${HL}/q3/q_math.c ${HL}/q3/q_shared.c)
 set(HL_PMOVE ${HL}/shared/bg_pmove.c ${HL}/shared/bg_slidemove.c ${HL}/shared/hl_bg.c)
 
 # The file holding vmMain must come first in each list.
@@ -10,7 +10,7 @@ add_qvm(qagameqvm DEFINITIONS QAGAME OUTPUT_NAME qagame SOURCES
     ${HL}/game/g_main.c ${HL}/game/g_client.c ${HL}/game/g_combat.c ${HL}/game/g_bot.c
     ${HL_PMOVE} ${HL_COMMON} ${HL}/q3/g_syscalls.asm)
 add_qvm(cgameqvm DEFINITIONS CGAME OUTPUT_NAME cgame SOURCES
-    ${HL}/cgame/cg_main.c ${HL}/cgame/cg_view.c ${HL}/cgame/cg_hud.c
+    ${HL}/cgame/cg_main.c ${HL}/cgame/cg_view.c ${HL}/cgame/cg_hud.c ${HL}/cgame/cg_killcam.c
     ${HL_PMOVE} ${HL_COMMON} ${HL}/q3/cg_syscalls.asm)
 add_qvm(uiqvm DEFINITIONS UI OUTPUT_NAME ui SOURCES
     ${HL}/ui/ui_entry.c ${HL}/ui/ui_main.c ${HL_COMMON} ${HL}/q3/ui_syscalls.asm)

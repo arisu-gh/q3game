@@ -5,7 +5,7 @@ cg_t		cg;
 cgs_t		cgs;
 centity_t	cg_entities[MAX_GENTITIES];
 media_t		media;
-vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
+vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D, cg_killcam, cg_xp, cg_prestige;
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
 static qboolean CG_ConsoleCommand( void );
@@ -96,6 +96,8 @@ static void CG_NewClientInfo( int num ) {
 	ci->valid = qtrue;
 	Q_strncpyz( ci->name, Info_ValueForKey( s, "n" ), sizeof( ci->name ) );
 	ci->team = atoi( Info_ValueForKey( s, "t" ) );
+	ci->xp = atoi( Info_ValueForKey( s, "x" ) );
+	ci->prestige = atoi( Info_ValueForKey( s, "p" ) );
 }
 
 static void CG_ParseServerinfo( void ) {
@@ -187,6 +189,7 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	memset( &cgs, 0, sizeof( cgs ) );
 	memset( cg_entities, 0, sizeof( cg_entities ) );
 	cg.clientNum = clientNum;
+	CG_KillcamReset();
 	cg.processedSnapshotNum = serverMessageNum;
 	cg.serverCommandSequence = serverCommandSequence;
 
@@ -194,6 +197,10 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	trap_Cvar_Register( &cg_sensAds, "cg_adsSensitivity", "1.0", CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_loadout, "hl_loadout", "0 0 2", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_tracers, "cg_tracers", "1", CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_killcam, "cg_killcam", "1", CVAR_ARCHIVE );
+	// your career lives in your config
+	trap_Cvar_Register( &cg_xp, "hl_xp", "0", CVAR_USERINFO | CVAR_ARCHIVE );
+	trap_Cvar_Register( &cg_prestige, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_draw2D, "cg_draw2D", "1", 0 );
 
 	trap_GetGlconfig( &cgs.glconfig );
@@ -287,6 +294,32 @@ static const char *CG_Arg( int n ) {
 	return buf;
 }
 
+static void AwardXP( int amount, const char *reason ) {
+	int		xp, rank, max;
+
+	trap_Cvar_Update( &cg_xp );
+	max = BG_XPForRank( NUM_RANKS - 1 );
+	xp = cg_xp.integer;
+	rank = BG_RankForXP( xp );
+	xp += amount;
+	if ( xp > max ) {
+		xp = max;
+	}
+	trap_Cvar_Set( "hl_xp", va( "%i", xp ) );
+	trap_Cvar_Update( &cg_xp );
+	if ( BG_RankForXP( xp ) > rank ) {
+		cg.rankTime = cg.time;
+		trap_S_StartLocalSound( media.kill, CHAN_LOCAL_SOUND );
+	}
+	// quick successive awards add up
+	if ( cg.time - cg.xpTime > 1200 ) {
+		cg.xpAmount = 0;
+	}
+	cg.xpAmount += amount;
+	cg.xpTime = cg.time;
+	Q_strncpyz( cg.xpReason, reason, sizeof( cg.xpReason ) );
+}
+
 static void CG_ServerCommand( void ) {
 	const char	*cmd;
 	int			i, n, c;
@@ -301,6 +334,11 @@ static void CG_ServerCommand( void ) {
 			CG_NewClientInfo( n - CS_PLAYERS );
 		} else {
 			CG_ReadConfigStrings();
+		}
+	} else if ( !strcmp( cmd, "xp" ) ) {
+		c = atoi( CG_Arg( 1 ) );
+		if ( c > 0 && c <= 1000 ) {		// a server cannot hand out a career in one go
+			AwardXP( c, CG_Arg( 2 ) );
 		}
 	} else if ( !strcmp( cmd, "print" ) ) {
 		CG_Printf( "%s", CG_Arg( 1 ) );
@@ -584,6 +622,7 @@ static void CG_Frame( int serverTime ) {
 	trap_Cvar_Update( &cg_sensAds );
 	trap_Cvar_Update( &cg_loadout );
 	trap_Cvar_Update( &cg_tracers );
+	trap_Cvar_Update( &cg_killcam );
 
 	trap_S_ClearLoopingSounds( qfalse );
 	trap_R_ClearScene();
@@ -614,5 +653,6 @@ static void CG_Frame( int serverTime ) {
 	}
 
 	CG_DrawScene();
+	CG_KillcamRecord();
 	CG_DrawHud();
 }

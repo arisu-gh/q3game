@@ -3,6 +3,9 @@
 #include "../shared/bg_public.h"
 #include "../q3/cg_public.h"
 
+typedef struct { float muzzle[2], sight[2], hip[3], eye; } weaponData_t;
+extern const weaponData_t weaponData[WP_NUM_WEAPONS];
+
 typedef struct {
 	entityState_t	currentState;
 	entityState_t	nextState;
@@ -22,6 +25,7 @@ typedef struct {
 	char		name[36];
 	int			team;
 	int			score, deaths;
+	int			xp, prestige;
 } clientInfo_t;
 
 typedef struct {
@@ -34,6 +38,8 @@ typedef struct {
 } localEnt_t;
 
 enum { LE_FREE, LE_SPRITE, LE_TRACER };
+
+enum { KC_OFF, KC_WAITING, KC_PLAYING };
 
 #define MAX_LOCALS		384
 #define MAX_MARKS		96
@@ -79,6 +85,12 @@ typedef struct {
 	int			damageTime;
 	float		damageYaw, damageAmount;
 	int			hitTime, killTime;
+	int			xpTime, xpAmount;		// score popup
+	char		xpReason[32];
+	int			rankTime;				// last promotion
+	int			levelTime, lastLevel;	// Gun Game level up
+	int			kcState, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcWeapon;
+	float		kcAds;
 	char		killText[64];
 	int			oldHits;
 	int			meleeTime, throwTime;
@@ -128,6 +140,7 @@ extern cgs_t		cgs;
 extern centity_t	cg_entities[MAX_GENTITIES];
 extern media_t		media;
 extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
+extern vmCvar_t		cg_killcam, cg_xp, cg_prestige;
 
 const char	*CG_ConfigString( int index );
 void		CG_Printf( const char *fmt, ... );
@@ -138,6 +151,17 @@ void		CG_DrawHud( void );
 void		CG_AddFeed( feed_t *list, const char *text );
 int			CG_Team( int clientNum );
 qboolean	CG_IsFriend( int clientNum );
+
+void		CG_KillcamReset( void );
+void		CG_KillcamRecord( void );
+void		CG_KillcamStart( int killer, int mod );
+qboolean	CG_KillcamActive( void );
+void		CG_DrawKillcam( void );
+void		CG_AddSoldier( centity_t *cent );
+void		CG_Tracer( const vec3_t start, const vec3_t end );
+void		CG_AddEffects( void );
+void		CG_ClearEffects( void );
+const char	*CG_ModName( int mod );
 
 #include "cg_syscalls.h"
 

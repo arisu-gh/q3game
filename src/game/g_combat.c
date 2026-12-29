@@ -7,6 +7,32 @@ qboolean G_OnSameTeam( gentity_t *a, gentity_t *b ) {
 	return a->client->team == b->client->team;
 }
 
+void G_GiveXP( gentity_t *ent, int amount, const char *reason ) {
+	if ( ent->client->isBot || ent->client->connected != 2 || ent->client->team == TEAM_SPECTATOR ) {
+		return;
+	}
+	trap_SendServerCommand( ent - g_entities, va( "xp %i \"%s\"", amount, reason ) );
+}
+
+static void KillXP( gentity_t *self, gentity_t *attacker, int mod ) {
+	int			amount;
+	const char	*reason;
+
+	if ( attacker == self || G_OnSameTeam( self, attacker ) ) {
+		return;
+	}
+	amount = XP_KILL;
+	reason = "Kill";
+	if ( mod == MOD_GAUNTLET ) {
+		amount += XP_KNIFE;
+		reason = "Knife Kill";
+	} else if ( self->client->headshot ) {
+		amount += XP_HEADSHOT;
+		reason = "Headshot";
+	}
+	G_GiveXP( attacker, amount, reason );
+}
+
 static void ChangeLevel( gentity_t *ent, int delta ) {
 	int		*level_ = &ent->client->ps.persistant[PERS_SCORE];
 
@@ -60,6 +86,10 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	// server log only: a listen server would print this over the HUD
 	if ( trap_Cvar_VariableIntegerValue( "dedicated" ) ) {
 		G_Printf( "Kill: %s -> %s (mod %i)\n", killer == ENTITYNUM_WORLD ? "world" : attacker->client->name, self->client->name, mod );
+	}
+
+	if ( !level.intermission && killer != ENTITYNUM_WORLD ) {
+		KillXP( self, attacker, mod );
 	}
 
 	points = 1;
@@ -345,7 +375,8 @@ static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t ri
 		// head is the top of the hull; works standing and crouched
 		head = hit->r.currentOrigin[2] + hit->r.maxs[2] - 11;
 		damage = w->damage * scale;
-		if ( tr.endpos[2] >= head ) {
+		hit->client->headshot = tr.endpos[2] >= head;
+		if ( hit->client->headshot ) {
 			damage *= w->headScale;
 		} else if ( weapon == WP_SNIPER && tr.endpos[2] < hit->r.currentOrigin[2] - 4 ) {
 			damage = 70;		// legs
@@ -354,6 +385,7 @@ static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t ri
 			damage *= 0.7f;
 		}
 		G_Damage( hit, ent, ent, dir, (int)damage, WeaponMod( weapon ) );
+		hit->client->headshot = qfalse;
 	} else {
 		ev = G_TempEntity( tr.endpos, EV_BULLET_HIT_WALL );
 		VectorCopy( tr.plane.normal, normal );

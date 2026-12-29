@@ -31,7 +31,12 @@ void ClientUserinfoChanged( int clientNum ) {
 	s = Info_ValueForKey( userinfo, "name" );
 	Q_strncpyz( cl->name, *s ? s : "Recruit", sizeof( cl->name ) );
 	Q_CleanStr( cl->name );
-	trap_SetConfigstring( CS_PLAYERS + clientNum, va( "n\\%s\\t\\%i\\bot\\%i", cl->name, cl->team, cl->isBot ) );
+	if ( !cl->isBot ) {
+		cl->xp = atoi( Info_ValueForKey( userinfo, "hl_xp" ) );
+		cl->prestige = atoi( Info_ValueForKey( userinfo, "hl_prestige" ) );
+	}
+	trap_SetConfigstring( CS_PLAYERS + clientNum, va( "n\\%s\\t\\%i\\bot\\%i\\x\\%i\\p\\%i",
+		cl->name, cl->team, cl->isBot, cl->xp, cl->prestige ) );
 }
 
 char *ClientConnect( int clientNum, qboolean firstTime, qboolean isBot ) {
@@ -43,6 +48,11 @@ char *ClientConnect( int clientNum, qboolean firstTime, qboolean isBot ) {
 	cl->isBot = isBot;
 	cl->bot.target = -1;
 	cl->lastKiller = -1;
+	if ( isBot ) {
+		// bots get a believable spread of ranks, a few of them prestiged
+		cl->xp = rand() % ( BG_XPForRank( NUM_RANKS - 1 ) / 2 );
+		cl->prestige = rand() % 5 ? 0 : 1 + rand() % 4;
+	}
 	cl->team = g_gametype.integer == GT_TEAM ? PickTeam( clientNum ) : TEAM_FREE;
 	ClientUserinfoChanged( clientNum );
 	if ( firstTime ) {
@@ -357,9 +367,10 @@ void ClientThink_real( gentity_t *ent ) {
 		cl->ps.pm_type = PM_SPECTATOR;
 	} else if ( cl->ps.stats[STAT_HEALTH] <= 0 ) {
 		cl->ps.pm_type = PM_DEAD;
-		// respawn on click, or automatically after a few seconds
-		if ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) )
-			|| level.time > cl->respawnTime + 3000 ) {
+		// respawn on a fresh click, or automatically after a few seconds. Someone
+		// who was killed by another player gets long enough to watch the kill cam
+		if ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) && !( cl->oldButtons & BUTTON_ATTACK ) )
+			|| level.time > cl->respawnTime + ( !cl->isBot && cl->lastKiller >= 0 ? 4500 : 3000 ) ) {
 			ClientSpawn( ent );
 			return;
 		}

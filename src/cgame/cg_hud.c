@@ -19,12 +19,37 @@ static qboolean Project( const vec3_t world, float *x, float *y ) {
 	return qtrue;
 }
 
+static void RankIcon( float x, float y, float size, int xp, int prestige ) {
+	Draw_Tinted( x, y, size, size, trap_R_RegisterShaderNoMip( BG_RankIcon( BG_RankForXP( xp ), prestige ) ), colWhite );
+}
+
+static const char *Clock( void ) {
+	int		msec;
+
+	msec = cg.time - cgs.levelStartTime;
+	if ( cgs.timelimit ) {
+		msec = cgs.timelimit * 60000 - msec;
+	}
+	if ( msec < 0 ) {
+		msec = 0;
+	}
+	return va( "%i:%02i", msec / 60000, ( msec / 1000 ) % 60 );
+}
+
+static const char *ModeName( void ) {
+	return cgs.gametype == GT_TEAM ? "TEAM DEATHMATCH" : cgs.gametype == GT_GUNGAME ? "GUN GAME" : "FREE FOR ALL";
+}
+
+static int GGLevel( int score ) {
+	return score >= NUM_GG_LEVELS ? NUM_GG_LEVELS : score < 0 ? 1 : score + 1;
+}
+
 // name tags over teammates, and over whoever is under the crosshair
 static void NameTags( void ) {
 	int			i, num;
 	centity_t	*cent;
 	vec3_t		p, end, zero, delta;
-	float		x, y;
+	float		x, y, w;
 	trace_t		tr;
 	qboolean	friendly;
 
@@ -47,8 +72,10 @@ static void NameTags( void ) {
 			continue;
 		}
 		if ( friendly ) {
-			Draw_Text( x, y - 8, 8, colBlue, cgs.clients[num].name, 1 );
-			Draw_Rect( x - 2, y + 1, 4, 4, colBlue );
+			w = Draw_Measure( cgs.clients[num].name, 10, font_body_w, 0 );
+			RankIcon( x - w / 2 - 12, y - 9, 11, cgs.clients[num].xp, cgs.clients[num].prestige );
+			Draw_Text( x, y - 9, 10, colGreen, cgs.clients[num].name, 1 );
+			Draw_Rect( x - 1.5f, y + 4, 3, 3, colGreen );
 		} else {
 			VectorSubtract( p, cg.refdef.vieworg, delta );
 			VectorNormalize( delta );
@@ -56,10 +83,18 @@ static void NameTags( void ) {
 			if ( DotProduct( delta, cg.refdef.viewaxis[0] ) > 1.0f - 160.0f / ( VectorLengthSquared( end ) + 1 ) ) {
 				cg.crosshairClient = num;
 				cg.crosshairTime = cg.time;
-				Draw_Text( scr_w / 2, 258, 9, colRed, cgs.clients[num].name, 1 );
+				Draw_Text( scr_w / 2, 256, 11, colRed, cgs.clients[num].name, 1 );
 			}
 		}
 	}
+}
+
+static void Scope( void ) {
+	float	cx = scr_w / 2, s = 480;
+
+	Draw_Tinted( cx - s / 2, 0, s, s, media.scope, colWhite );
+	Draw_Rect( 0, 0, cx - s / 2 + 1, 480, colBlack );
+	Draw_Rect( cx + s / 2 - 1, 0, cx - s / 2 + 1, 480, colBlack );
 }
 
 static void Crosshair( void ) {
@@ -76,21 +111,11 @@ static void Crosshair( void ) {
 		return;
 	}
 	if ( w == WP_SNIPER && cg.ads > 0.9f ) {
-		float	s = 480;
-
-		trap_R_SetColor( colWhite );
-		Draw_Pic( cx - s / 2, 0, s, s, media.scope );
-		trap_R_SetColor( NULL );
-		colShadow[3] = 1;
-		Draw_Rect( 0, 0, cx - s / 2 + 1, 480, colShadow );
-		Draw_Rect( cx + s / 2 - 1, 0, cx - s / 2 + 1, 480, colShadow );
-		colShadow[3] = 0.75f;
+		Scope();
 		return;
 	}
 	if ( cg.ads > 0.8f && w == WP_AR ) {
-		trap_R_SetColor( colWhite );
-		Draw_Pic( cx - 4, cy - 4, 8, 8, media.dot );
-		trap_R_SetColor( NULL );
+		Draw_Tinted( cx - 4, cy - 4, 8, 8, media.dot, colWhite );
 		return;
 	}
 	if ( cg.ads > 0.35f || w == WP_SNIPER || ( ps->pm_flags & PMF_SPRINTING ) ) {
@@ -98,16 +123,16 @@ static void Crosshair( void ) {
 	}
 	spread = BG_Spread( ps );
 	gap = tan( spread * M_PI / 180 ) / tan( cg.refdef.fov_y * M_PI / 360 ) * 240 + 2.5f;
-	len = 6;
+	len = 7;
 	Vector4Set( col, 1, 1, 1, 0.9f * ( 1 - cg.ads * 2 ) );
 	if ( w == WP_KNIFE ) {
 		Draw_Rect( cx - 1, cy - 1, 2, 2, col );
 		return;
 	}
-	Draw_Rect( cx - gap - len, cy - 0.6f, len, 1.2f, col );
-	Draw_Rect( cx + gap, cy - 0.6f, len, 1.2f, col );
-	Draw_Rect( cx - 0.6f, cy - gap - len, 1.2f, len, col );
-	Draw_Rect( cx - 0.6f, cy + gap, 1.2f, len, col );
+	Draw_Rect( cx - gap - len, cy - 0.9f, len, 1.8f, col );
+	Draw_Rect( cx + gap, cy - 0.9f, len, 1.8f, col );
+	Draw_Rect( cx - 0.9f, cy - gap - len, 1.8f, len, col );
+	Draw_Rect( cx - 0.9f, cy + gap, 1.8f, len, col );
 }
 
 static void DamageFeedback( void ) {
@@ -134,9 +159,7 @@ static void DamageFeedback( void ) {
 	}
 	if ( f > 0.01f ) {
 		Vector4Set( col, 0.55f, 0, 0, f > 0.95f ? 0.95f : f );
-		trap_R_SetColor( col );
-		Draw_Pic( 0, 0, scr_w, 480, media.vignette );
-		trap_R_SetColor( NULL );
+		Draw_Tinted( 0, 0, scr_w, 480, media.vignette, col );
 	}
 	// direction arc
 	if ( cg.time - cg.damageTime < 1200 && ps->stats[STAT_HEALTH] > 0 ) {
@@ -144,8 +167,6 @@ static void DamageFeedback( void ) {
 		yaw = cg.damageYaw;
 		cx = scr_w / 2;
 		cy = 240;
-		x = cx - sin( yaw ) * 62;
-		y = cy - cos( yaw ) * 62;
 		Vector4Set( col, 1, 0.15f, 0.1f, a );
 		for ( f = -0.3f ; f <= 0.31f ; f += 0.06f ) {
 			x = cx - sin( yaw + f ) * 62;
@@ -178,161 +199,255 @@ static void HitMarker( void ) {
 			Vector4Set( col, 1, 0.25f, 0.2f, 1 );
 			s = 26;
 		}
-		trap_R_SetColor( col );
-		Draw_Pic( cx - s / 2, cy - s / 2, s, s, media.hitmark );
-		trap_R_SetColor( NULL );
+		Draw_Tinted( cx - s / 2, cy - s / 2, s, s, media.hitmark, col );
 	}
+}
+
+// score popups, kill confirmations, level ups and promotions
+static void Announcements( void ) {
+	float		cx = scr_w / 2, w;
+	int			rank, level;
+	const char	*s;
+
 	if ( cg.killTime && cg.time - cg.killTime < 1600 ) {
-		Draw_Text( cx, 300, 13, colAccent, cg.killText, 1 );
-		Draw_Text( cx, 315, 10, colWhite, "+1", 1 );
+		s = va( "You killed %s", cg.killText );
+		Draw_Text( cx, 300, 13, colWhite, s, 1 );
 	}
+	if ( cg.xpTime && cg.time - cg.xpTime < 1600 && cg.time >= cg.xpTime ) {
+		Draw_Head( cx + 18, 208, 18, colYellow, va( "+%i", cg.xpAmount ), 0 );
+		Draw_Text( cx + 19, 228, 9, colText, cg.xpReason, 0 );
+	}
+	if ( cgs.gametype == GT_GUNGAME ) {
+		level = GGLevel( cg.snap->ps.persistant[PERS_SCORE] );
+		if ( level != cg.lastLevel ) {
+			cg.lastLevel = level;
+			cg.levelTime = cg.time;
+		}
+		if ( cg.time - cg.levelTime < 2500 && cg.time >= cg.levelTime ) {
+			Draw_Head( cx, 96, 27, colYellow, va( "LEVEL %i OF %i", level, NUM_GG_LEVELS ), 1 );
+			Draw_Text( cx, 128, 14, colWhite, bg_weapons[bg_ggLadder[level - 1]].name, 1 );
+		}
+	}
+	if ( cg.rankTime && cg.time - cg.rankTime < 3500 && cg.time >= cg.rankTime ) {
+		rank = BG_RankForXP( cg_xp.integer );
+		s = BG_RankName( rank );
+		w = Draw_Measure( s, 15, font_body_w, 0 );
+		RankIcon( cx - w / 2 - 38, 150, 30, cg_xp.integer, cg_prestige.integer );
+		Draw_Head( cx - w / 2, 149, 14, colYellow, "PROMOTED", 0 );
+		Draw_Text( cx - w / 2, 167, 15, colWhite, s, 0 );
+	}
+}
+
+static void Compass( void ) {
+	static const char	*points[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+	float				cx = scr_w / 2, heading, diff;
+	vec4_t				col;
+	int					i;
+
+	// map north is +y; bearings run clockwise
+	heading = 90 - cg.viewangles[YAW];
+	Vector4Set( col, 1, 1, 1, 0.55f );
+	Draw_Rect( cx - 100, 28, 200, 1.2f, col );
+	for ( i = 0 ; i < 24 ; i++ ) {
+		diff = AngleNormalize180( i * 15 - heading );
+		if ( fabs( diff ) > 90 ) {
+			continue;
+		}
+		col[3] = 1 - fabs( diff ) / 100.0f;
+		if ( i % 3 ) {
+			Draw_Rect( cx + diff * 1.1f - 0.5f, 22, 1, 5, col );
+		} else {
+			vec4_t	t;
+
+			Vector4Copy( fabs( diff ) < 12 ? colYellow : colWhite, t );
+			t[3] = col[3];
+			Draw_Text( cx + diff * 1.1f, 13, 11, t, points[i / 3], 1 );
+		}
+	}
+}
+
+// bottom left: where the match stands
+static void ScoreBars( void ) {
+	int			mine, theirs, limit, me, i;
+	float		y;
+	const char	*note = NULL;
+
+	me = cg.snap->ps.persistant[PERS_SCORE];
+	limit = cgs.fraglimit > 0 ? cgs.fraglimit : 30;
+	if ( cgs.gametype == GT_TEAM ) {
+		i = cg.snap->ps.persistant[PERS_TEAM] == TEAM_BLUE;
+		mine = i ? cgs.scores2 : cgs.scores1;
+		theirs = i ? cgs.scores1 : cgs.scores2;
+		note = va( "First to %i", limit );
+	} else if ( cgs.gametype == GT_GUNGAME ) {
+		mine = GGLevel( me );
+		theirs = GGLevel( cgs.scores1 );
+		limit = NUM_GG_LEVELS;
+		i = mine - 1;
+		note = va( "%s  %i/%i kills  -  next: %s", bg_weapons[bg_ggLadder[i]].name,
+			cg.snap->ps.persistant[PERS_GG_KILLS], mine == NUM_GG_LEVELS ? 1 : cgs.ggKills,
+			mine < NUM_GG_LEVELS ? bg_weapons[bg_ggLadder[i + 1]].name : "victory" );
+	} else {
+		mine = me;
+		theirs = me >= cgs.scores1 ? cgs.scores2 : cgs.scores1;
+		note = va( "First to %i", limit );
+	}
+
+	y = 408;
+	Draw_Grad( 0, y - 6, 260, 76, colPanel, qfalse );
+	Draw_Text( 20, y, 11, colDim, va( "%s   %s", ModeName(), Clock() ), 0 );
+	for ( i = 0 ; i < 2 ; i++ ) {
+		int		v = i ? theirs : mine;
+		float	f = (float)v / limit;
+
+		f = f < 0 ? 0 : f > 1 ? 1 : f;
+		Draw_Text( 20, y + 15 + i * 16, 15, colWhite, va( "%i", v ), 0 );
+		Draw_Rect( 48, y + 19 + i * 16, 180, 9, colPanel );
+		Draw_Rect( 48, y + 19 + i * 16, 180 * f, 9, i ? colRed : colGreen );
+	}
+	Draw_Text( 20, y + 49, 10, colText, note, 0 );
 }
 
 static void StatusBar( void ) {
 	playerState_t	*ps;
-	int				w, clip, reserve, health, i;
-	float			right, f;
+	int				w, clip, reserve, health, i, mag;
+	float			right, f, step;
 	const float		*col;
+	vec4_t			spent;
 
 	ps = &cg.predicted;
-	if ( ps->persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
-		Draw_Text( scr_w / 2, 440, 11, colWhite, "SPECTATING  -  press Esc to join a team", 1 );
-		return;
-	}
 	health = cg.snap->ps.stats[STAT_HEALTH];
-	if ( health < 0 ) health = 0;
-	col = health <= 35 ? colRed : colWhite;
-
-	Draw_Rect( 14, 438, 142, 30, colPanel );
-	Draw_Text( 22, 443, 20, col, va( "%i", health ), 0 );
-	Draw_Rect( 66, 450, 82, 6, colShadow );
-	Draw_Rect( 66, 450, 82 * health / 100.0f, 6, col );
-
 	w = ps->weapon;
 	if ( w <= 0 || health <= 0 ) {
 		return;
 	}
-	right = scr_w - 14;
-	Draw_Rect( right - 190, 416, 190, 52, colPanel );
-	Draw_Text( right - 8, 421, 10, colDim, bg_weapons[w].name, 2 );
-	if ( bg_weapons[w].mag ) {
+	right = scr_w - 20;
+	Draw_Grad( scr_w - 270, 398, 270, 82, colPanel, qtrue );
+
+	col = health <= 35 ? colRed : colWhite;
+	Draw_Rect( right - 205, 445, 5, 15, col );
+	Draw_Rect( right - 210, 450, 15, 5, col );
+	Draw_Head( right - 190, 438, 23, col, va( "%i", health ), 0 );
+
+	Draw_Text( right, 403, 12, colText, bg_weapons[w].name, 2 );
+	mag = bg_weapons[w].mag;
+	if ( mag ) {
 		clip = ps->ammo[w];
 		reserve = w == ps->stats[STAT_PRIMARY] ? ps->stats[STAT_RESERVE_PRI] : ps->stats[STAT_RESERVE_SEC];
-		col = clip <= bg_weapons[w].mag / 4 ? colRed : colWhite;
-		Draw_Text( right - 56, 436, 26, col, va( "%i", clip ), 2 );
-		Draw_Text( right - 48, 446, 13, colDim, va( "/%i", reserve ), 0 );
+		col = clip <= mag / 4 ? colRed : colWhite;
+		Draw_Head( right - 42, 417, 38, col, va( "%i", clip ), 2 );
+		Draw_Text( right, 440, 17, colDim, va( "/ %i", reserve ), 2 );
+		// one tick per round in the magazine
+		step = mag > 40 ? 1.9f : 4.6f;
+		Vector4Set( spent, 0.95f, 0.93f, 0.85f, 0.22f );
+		for ( i = 0 ; i < mag ; i++ ) {
+			Draw_Rect( right - ( mag - i ) * step, 464, step * 0.6f, 10, i < clip ? colTitle : spent );
+		}
 		if ( ps->weaponstate == WEAPON_RELOADING && cg.reloadLen > 0 ) {
 			f = (float)( cg.time - cg.reloadStart ) / cg.reloadLen;
 			if ( f > 1 ) f = 1;
-			Draw_Text( scr_w / 2, 268, 9, colWhite, "RELOADING", 1 );
-			Draw_Rect( scr_w / 2 - 30, 280, 60, 2.5f, colShadow );
-			Draw_Rect( scr_w / 2 - 30, 280, 60 * f, 2.5f, colAccent );
+			Draw_Text( scr_w / 2, 266, 11, colWhite, "RELOADING", 1 );
+			Draw_Rect( scr_w / 2 - 30, 281, 60, 2.5f, colPanel );
+			Draw_Rect( scr_w / 2 - 30, 281, 60 * f, 2.5f, colYellow );
 		} else if ( !clip && !reserve ) {
-			Draw_Text( scr_w / 2, 268, 10, colRed, "NO AMMO", 1 );
-		} else if ( clip <= bg_weapons[w].mag / 4 ) {
-			Draw_Text( scr_w / 2, 268, 9, colAccent, "[R] RELOAD", 1 );
+			Draw_Text( scr_w / 2, 266, 12, colRed, "NO AMMO", 1 );
+		} else if ( clip <= mag / 4 ) {
+			Draw_Text( scr_w / 2, 266, 11, colYellow, "[R] Reload", 1 );
 		}
 	}
 	if ( cgs.gametype != GT_GUNGAME ) {
-		Draw_Text( right - 182, 424, 8, colDim, "FRAG [G]", 0 );
-	}
-	for ( i = 0 ; i < ps->stats[STAT_GRENADES] ; i++ ) {
-		Draw_Rect( right - 182 + i * 9, 440, 6, 12, colAccent );
+		for ( i = 0 ; i < ps->stats[STAT_GRENADES] ; i++ ) {
+			Draw_Rect( right - 140 - i * 9, 449, 6, 9, colOlive );
+			Draw_Rect( right - 138.5f - i * 9, 446, 3, 3, colOlive );
+		}
 	}
 }
 
-static void ScoreHeader( void ) {
-	int		msec, mine;
-	float	cx;
-	char	clock[16];
+// thin progress line toward the next rank
+static void XPBar( void ) {
+	int		rank, lo, hi;
 
-	cx = scr_w / 2;
-	msec = cg.time - cgs.levelStartTime;
-	if ( cgs.timelimit ) {
-		msec = cgs.timelimit * 60000 - msec;
-	}
-	if ( msec < 0 ) msec = 0;
-	Com_sprintf( clock, sizeof( clock ), "%i:%02i", msec / 60000, ( msec / 1000 ) % 60 );
-	if ( cgs.gametype == GT_GUNGAME ) {
-		int		lv = cg.snap->ps.persistant[PERS_SCORE] + 1;
-		int		top = cgs.scores1 + 1;
-
-		if ( lv > NUM_GG_LEVELS ) lv = NUM_GG_LEVELS;
-		if ( top > NUM_GG_LEVELS ) top = NUM_GG_LEVELS;
-		Draw_Rect( cx - 100, 8, 200, 56, colPanel );
-		Draw_Text( cx, 11, 11, colWhite, clock, 1 );
-		Draw_Text( cx, 26, 11, colAccent, va( "LEVEL %i OF %i", lv, NUM_GG_LEVELS ), 1 );
-		Draw_Text( cx, 40, 8, colWhite, va( "%s  %i/%i KILLS", bg_weapons[bg_ggLadder[lv - 1]].name,
-			cg.snap->ps.persistant[PERS_GG_KILLS], lv == NUM_GG_LEVELS ? 1 : cgs.ggKills ), 1 );
-		Draw_Text( cx, 52, 7, colDim, va( "LEADER ON LEVEL %i", top ), 1 );
+	rank = BG_RankForXP( cg_xp.integer );
+	if ( rank >= NUM_RANKS - 1 ) {
 		return;
 	}
-	Draw_Rect( cx - 70, 8, 140, 30, colPanel );
-	Draw_Text( cx, 11, 11, colWhite, clock, 1 );
-	Draw_Text( cx, 26, 7, colDim, va( "%s TO %i", cgs.gametype == GT_TEAM ? "TDM" : "FFA", cgs.fraglimit ), 1 );
-	if ( cgs.gametype == GT_TEAM ) {
-		mine = cg.snap->ps.persistant[PERS_TEAM];
-		Draw_Text( cx - 48, 14, 17, colRed, va( "%i", cgs.scores1 ), 1 );
-		Draw_Text( cx + 48, 14, 17, colBlue, va( "%i", cgs.scores2 ), 1 );
-		if ( mine == TEAM_RED || mine == TEAM_BLUE ) {
-			Draw_Rect( cx + ( mine == TEAM_RED ? -62 : 34 ), 36, 28, 2, mine == TEAM_RED ? colRed : colBlue );
-		}
-	} else {
-		Draw_Text( cx - 48, 14, 17, colAccent, va( "%i", cg.snap->ps.persistant[PERS_SCORE] ), 1 );
-		Draw_Text( cx + 48, 14, 17, colDim, va( "%i", cgs.scores1 ), 1 );
-	}
+	lo = BG_XPForRank( rank );
+	hi = BG_XPForRank( rank + 1 );
+	Draw_Rect( 0, 477.5f, scr_w, 2.5f, colPanel );
+	Draw_Rect( 0, 477.5f, scr_w * ( cg_xp.integer - lo ) / ( hi - lo ), 2.5f, colYellow );
 }
 
 static void Feeds( void ) {
 	int		i;
 	float	y;
 
-	y = 12;
+	y = 14;
 	for ( i = 0 ; i < MAX_FEED ; i++ ) {
 		if ( cg.feed[i].time && cg.time - cg.feed[i].time < 5000 && cg.time >= cg.feed[i].time ) {
-			Draw_Text( scr_w - 12, y, 9, colWhite, cg.feed[i].text, 2 );
-			y += 13;
+			Draw_Text( scr_w - 18, y, 12, colWhite, cg.feed[i].text, 2 );
+			y += 14;
 		}
 	}
-	y = 360;
+	y = 330;
 	for ( i = 0 ; i < MAX_FEED ; i++ ) {
 		if ( cg.chat[i].time && cg.time - cg.chat[i].time < 7000 && cg.time >= cg.chat[i].time ) {
-			Draw_Text( 14, y, 9, colWhite, cg.chat[i].text, 0 );
-			y += 12;
+			Draw_Text( 20, y, 11, colWhite, cg.chat[i].text, 0 );
+			y += 13;
 		}
 	}
 }
 
-static float TeamList( float y, int team, const float *color, const char *title ) {
+#define BOARD_W		520
+
+static float TeamList( float y, int team, const float *color, const char *title, int total ) {
 	int				i, c;
 	clientInfo_t	*ci;
 	float			x;
-	vec4_t			hl;
+	const float		*text;
+	qboolean		gg = cgs.gametype == GT_GUNGAME;
 
-	x = scr_w / 2 - 170;
-	Draw_Rect( x, y, 340, 16, color );
-	Draw_Text( x + 6, y + 3, 10, colWhite, title, 0 );
-	Draw_Text( x + 264, y + 3, 9, colWhite, cgs.gametype == GT_GUNGAME ? "LEVEL" : "K", 2 );
-	Draw_Text( x + 328, y + 3, 9, colWhite, "D", 2 );
-	y += 18;
+	x = ( scr_w - BOARD_W ) / 2;
+	Draw_Rect( x, y, BOARD_W, 21, colPanel );
+	Draw_Grad( x, y, BOARD_W, 21, color, qfalse );
+	Draw_Text( x + 14, y + 3, 14, colWhite, title, 0 );
+	if ( total >= 0 ) {
+		Draw_Head( x + BOARD_W - 14, y + 1, 16, colWhite, va( "%i", total ), 2 );
+	}
+	y += 21;
+	Draw_Rect( x, y, BOARD_W, 14, colPanel );
+	Draw_Text( x + 36, y + 2, 9, colDim, "Name", 0 );
+	if ( gg ) {
+		Draw_Text( x + 424, y + 2, 9, colDim, "Level", 2 );
+	} else {
+		Draw_Text( x + 344, y + 2, 9, colDim, "Score", 2 );
+		Draw_Text( x + 424, y + 2, 9, colDim, "Kills", 2 );
+	}
+	Draw_Text( x + BOARD_W - 14, y + 2, 9, colDim, "Deaths", 2 );
+	y += 14;
 	for ( i = 0 ; i < cg.numScores ; i++ ) {
 		c = cg.sortedScores[i];
 		ci = &cgs.clients[c];
 		if ( !ci->valid || ( team >= 0 && ci->team != team ) || ( team < 0 && ci->team == TEAM_SPECTATOR ) ) {
 			continue;
 		}
-		Draw_Rect( x, y, 340, 13, colPanel );
+		Draw_Rect( x, y, BOARD_W, 17, colPanel );
+		text = colText;
 		if ( c == cg.snap->ps.clientNum ) {
-			Vector4Set( hl, 1, 0.72f, 0.22f, 0.25f );
-			Draw_Rect( x, y, 340, 13, hl );
+			Draw_Rect( x, y, BOARD_W, 17, colBar );
+			text = colWhite;
 		}
-		Draw_Text( x + 6, y + 2, 9, colWhite, ci->name, 0 );
-		Draw_Text( x + 264, y + 2, 9, colWhite, va( "%i", cgs.gametype != GT_GUNGAME ? ci->score
-			: ci->score >= NUM_GG_LEVELS ? NUM_GG_LEVELS : ci->score + 1 ), 2 );
-		Draw_Text( x + 328, y + 2, 9, colDim, va( "%i", ci->deaths ), 2 );
-		y += 14;
+		RankIcon( x + 14, y + 1, 15, ci->xp, ci->prestige );
+		Draw_Text( x + 36, y + 2, 12, text, ci->name, 0 );
+		if ( gg ) {
+			Draw_Text( x + 424, y + 2, 12, text, va( "%i", GGLevel( ci->score ) ), 2 );
+		} else {
+			Draw_Text( x + 344, y + 2, 12, text, va( "%i", ci->score * XP_KILL ), 2 );
+			Draw_Text( x + 424, y + 2, 12, text, va( "%i", ci->score ), 2 );
+		}
+		Draw_Text( x + BOARD_W - 14, y + 2, 12, text, va( "%i", ci->deaths ), 2 );
+		y += 17;
 	}
-	return y + 8;
+	return y + 7;
 }
 
 // sort by score, highest first
@@ -350,28 +465,51 @@ static void SortScores( void ) {
 
 static void Scoreboard( void ) {
 	const char	*over;
-	float		y;
-	vec4_t		red, blue, grey;
+	float		x, y;
+	vec4_t		red, blue, olive;
 
-	Vector4Set( red, 0.55f, 0.12f, 0.1f, 0.9f );
-	Vector4Set( blue, 0.1f, 0.28f, 0.55f, 0.9f );
-	Vector4Set( grey, 0.2f, 0.22f, 0.22f, 0.9f );
+	Vector4Set( red, 0.55f, 0.2f, 0.14f, 1 );
+	Vector4Set( blue, 0.16f, 0.32f, 0.52f, 1 );
+	Vector4Set( olive, 0.4f, 0.42f, 0.2f, 1 );
 	SortScores();
+	x = ( scr_w - BOARD_W ) / 2;
 	over = CG_ConfigString( CS_INTERMISSION );
-	y = 70;
-	if ( over[0] ) {
-		Draw_Text( scr_w / 2, 48, 18, colAccent, over, 1 );
-		y = 78;
-	}
+	y = 30;
+	Draw_Rect( x, y, BOARD_W, 34, colBlack );
+	Draw_Head( x + 14, y + 5, 19, colYellow, over[0] ? over : ModeName(), 0 );
+	Draw_Text( x + BOARD_W - 14, y + 11, 12, colDim,
+		va( "%s   -   %s   -   first to %i", cgs.mapname, Clock(),
+			cgs.gametype == GT_GUNGAME ? NUM_GG_LEVELS : cgs.fraglimit ), 2 );
+	y += 34;
 	if ( cgs.gametype == GT_TEAM ) {
-		y = TeamList( y, TEAM_RED, red, va( "RED  %i", cgs.scores1 ) );
-		TeamList( y, TEAM_BLUE, blue, va( "BLUE  %i", cgs.scores2 ) );
+		y = TeamList( y, TEAM_RED, red, "RED", cgs.scores1 );
+		y = TeamList( y, TEAM_BLUE, blue, "BLUE", cgs.scores2 );
 	} else {
-		TeamList( y, -1, grey, cgs.gametype == GT_GUNGAME ? "GUN GAME" : "FREE FOR ALL" );
+		y = TeamList( y, -1, olive, ModeName(), -1 );
 	}
-	if ( over[0] ) {
-		Draw_Text( scr_w / 2, 445, 9, colDim, "Next match starting...", 1 );
+	Draw_Text( scr_w / 2, y, 11, colDim, over[0] ? "Next match starting..."
+		: va( "%s   -   %i XP", BG_RankName( BG_RankForXP( cg_xp.integer ) ), cg_xp.integer ), 1 );
+}
+
+static void KillcamOverlay( void ) {
+	clientInfo_t	*ci = &cgs.clients[cg.kcKiller];
+	float			cx = scr_w / 2, w, left;
+
+	if ( cg.kcWeapon == WP_SNIPER && cg.kcAds > 0.9f ) {
+		Scope();
 	}
+	Draw_Rect( 0, 0, scr_w, 52, colBlack );
+	Draw_Rect( 0, 408, scr_w, 72, colBlack );
+	Draw_Rect( 0, 52, scr_w, 1, colLine );
+	Draw_Rect( 0, 407, scr_w, 1, colLine );
+	Draw_Head( cx, 10, 27, colYellow, "KILL CAM", 1 );
+
+	w = Draw_Measure( ci->name, 18, font_body_w, 0 );
+	left = cx - ( w + 40 ) / 2;
+	RankIcon( left, 418, 32, ci->xp, ci->prestige );
+	Draw_Text( left + 40, 416, 18, colWhite, ci->name, 0 );
+	Draw_Text( left + 40, 437, 11, colDim, va( "%s   -   %s", BG_RankName( BG_RankForXP( ci->xp ) ), CG_ModName( cg.kcMod ) ), 0 );
+	Draw_Text( cx, 460, 11, colText, "Click to skip and respawn", 1 );
 }
 
 void CG_DrawHud( void ) {
@@ -383,6 +521,8 @@ void CG_DrawHud( void ) {
 		initialized = 1;
 	}
 	trap_Cvar_Update( &cg_draw2D );
+	trap_Cvar_Update( &cg_xp );
+	trap_Cvar_Update( &cg_prestige );
 	if ( !cg_draw2D.integer ) {
 		return;
 	}
@@ -394,6 +534,11 @@ void CG_DrawHud( void ) {
 			trap_SendClientCommand( "score" );
 		}
 		Scoreboard();
+		Announcements();
+		return;
+	}
+	if ( cg.kcState == KC_PLAYING ) {
+		KillcamOverlay();
 		return;
 	}
 	DamageFeedback();
@@ -402,14 +547,26 @@ void CG_DrawHud( void ) {
 		Crosshair();
 	}
 	HitMarker();
-	StatusBar();
-	ScoreHeader();
-	Feeds();
+	if ( cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
+		Draw_Text( scr_w / 2, 436, 14, colWhite, "Spectating  -  press Esc to join", 1 );
+	} else {
+		StatusBar();
+		if ( !cg.showScores ) {
+			ScoreBars();
+		}
+		XPBar();
+	}
+	if ( !cg.showScores ) {
+		Compass();
+		Feeds();
+		Announcements();
+	}
 	if ( cg.centerTime && cg.time - cg.centerTime < 3000 && cg.time >= cg.centerTime ) {
-		Draw_Text( scr_w / 2, 110, 13, colWhite, cg.centerText, 1 );
+		Draw_Text( scr_w / 2, 62, 15, colWhite, cg.centerText, 1 );
 	}
 	if ( dead && cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
-		Draw_Text( scr_w / 2, 340, 10, colDim, cgs.gametype == GT_GUNGAME ? "Click to respawn" : "Click to respawn   -   [L] change loadout", 1 );
+		Draw_Text( scr_w / 2, 344, 12, colDim, cgs.gametype == GT_GUNGAME ? "Click to respawn"
+			: "Click to respawn   -   [L] change class", 1 );
 	}
 	if ( cg.showScores ) {
 		if ( cg.time - cg.scoresRequested > 1000 ) {

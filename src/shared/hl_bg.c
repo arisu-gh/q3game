@@ -163,7 +163,7 @@ void BG_PlayerStateToEntityState( playerState_t *ps, entityState_t *s, qboolean 
 	}
 
 	s->loopSound = ps->loopSound;
-	s->generic1 = ps->generic1;
+	s->generic1 = ps->stats[STAT_ADS] > 500;		// lets the kill cam show aiming
 }
 
 /*

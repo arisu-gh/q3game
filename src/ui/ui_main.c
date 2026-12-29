@@ -32,7 +32,7 @@ int trap_GetConfigString( int index, char *buff, int buffsize );
 
 #include "../shared/hl_draw.h"
 
-enum { M_NONE, M_MAIN, M_PLAY, M_JOIN, M_LOADOUT, M_SETTINGS, M_CONTROLS, M_INGAME };
+enum { M_NONE, M_MAIN, M_PLAY, M_JOIN, M_LOADOUT, M_SETTINGS, M_CONTROLS, M_INGAME, M_BARRACKS };
 
 static int			menu, parentMenu;
 static float		mx = 320, my = 240;
@@ -42,6 +42,8 @@ static int			field;				// focused text field
 static char			address[64], playerName[32];
 static glconfig_t	glconfig;
 static sfxHandle_t	sClick;
+static const char	*hint;				// bottom bar text for whatever is hovered
+static int			confirmPrestige;
 
 static int			mode, mapIndex, bots = 7, skill = 2, limit = 30, minutes = 10;
 static const char	*maps[] = { "depot", "outpost" };
@@ -135,6 +137,9 @@ static void UI_Init( void ) {
 	for ( i = 0 ; i < NUM_CLASSES ; i++ ) {
 		trap_Cvar_Register( &v, va( "hl_class%i", i + 1 ), bg_classDefaults[i], CVAR_ARCHIVE );
 	}
+	trap_Cvar_Register( &v, "hl_xp", "0", CVAR_USERINFO | CVAR_ARCHIVE );
+	trap_Cvar_Register( &v, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
+	trap_Cvar_Register( &v, "cg_killcam", "1", CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "hl_loadout", bg_classDefaults[0], CVAR_USERINFO | CVAR_ARCHIVE );
 	Q_strncpyz( address, "127.0.0.1", sizeof( address ) );
 }
@@ -160,6 +165,7 @@ static void SetMenu( int m ) {
 	}
 	menu = m;
 	field = 0;
+	confirmPrestige = 0;
 	trap_Key_SetCatcher( KEYCATCH_UI );
 }
 
@@ -229,23 +235,7 @@ static qboolean Hover( float x, float y, float w, float h ) {
 	return mx >= x && mx < x + w && my >= y && my < y + h;
 }
 
-static qboolean Button( float x, float y, float w, float h, const char *label, qboolean selected ) {
-	qboolean	over;
-	vec4_t		col;
-
-	over = Hover( x, y, w, h );
-	if ( selected ) {
-		Vector4Set( col, 0.95f, 0.62f, 0.15f, 0.92f );
-	} else if ( over ) {
-		Vector4Set( col, 0.3f, 0.34f, 0.36f, 0.92f );
-	} else {
-		Vector4Set( col, 0.1f, 0.12f, 0.14f, 0.85f );
-	}
-	Draw_Rect( x, y, w, h, col );
-	if ( over && !selected ) {
-		Draw_Rect( x, y, 3, h, colAccent );
-	}
-	Draw_Text( x + w / 2, y + h / 2 - 5.5f, 11, colWhite, label, 1 );
+static qboolean Clicked( qboolean over ) {
 	if ( over && click ) {
 		click = qfalse;
 		trap_S_StartLocalSound( sClick, CHAN_LOCAL_SOUND );
@@ -254,154 +244,277 @@ static qboolean Button( float x, float y, float w, float h, const char *label, q
 	return qfalse;
 }
 
+// a line in a text menu: the olive bar follows the mouse
+static qboolean Item( float x, float y, float w, float h, float inset, const char *label, qboolean selected, const char *help ) {
+	qboolean	over;
+
+	over = Hover( x, y, w, h );
+	if ( over || selected ) {
+		Draw_Grad( x, y, w, h, colBar, qfalse );
+		if ( over && help ) {
+			hint = help;
+		}
+	}
+	Draw_Text( x + inset, y + h * 0.12f, h * 0.68f, over || selected ? colWhite : colText, label, 0 );
+	return Clicked( over );
+}
+
+// a boxed choice
+static qboolean Button( float x, float y, float w, float h, const char *label, qboolean selected ) {
+	qboolean	over;
+	vec4_t		col;
+
+	over = Hover( x, y, w, h );
+	if ( selected ) {
+		Vector4Copy( colPick, col );
+	} else if ( over ) {
+		Vector4Set( col, 0.25f, 0.23f, 0.13f, 0.9f );
+	} else {
+		Vector4Set( col, 0, 0, 0, 0.55f );
+	}
+	Draw_Rect( x, y, w, h, col );
+	Draw_Text( x + 9, y + h / 2 - h * 0.34f, h * 0.64f, selected || over ? colWhite : colText, label, 0 );
+	return Clicked( over );
+}
+
 // "label   < value >" row; returns -1, 0 or +1
 static int Stepper( float x, float y, const char *label, const char *value ) {
 	int		r = 0;
 
-	Draw_Text( x, y + 5, 10, colDim, label, 0 );
-	if ( Button( x + 130, y, 22, 20, "<", qfalse ) ) r = -1;
-	Draw_Rect( x + 154, y, 122, 20, colPanel );
-	Draw_Text( x + 215, y + 5, 10, colWhite, value, 1 );
-	if ( Button( x + 278, y, 22, 20, ">", qfalse ) ) r = 1;
+	Draw_Text( x, y + 3, 13, colDim, label, 0 );
+	if ( Button( x + 140, y, 22, 20, "<", qfalse ) ) r = -1;
+	Draw_Rect( x + 164, y, 130, 20, colPanel );
+	Draw_Text( x + 229, y + 3, 13, colWhite, value, 1 );
+	if ( Button( x + 296, y, 22, 20, ">", qfalse ) ) r = 1;
 	return r;
 }
 
-static void Title( const char *sub ) {
-	Draw_Text( 40, 30, 38, colWhite, "HARDLINE", 0 );
-	Draw_Rect( 42, 74, 188, 3, colAccent );
-	Draw_Text( 42, 84, 11, colDim, sub, 0 );
+static void Title( const char *title ) {
+	Draw_Head( 40, 48, 32, colTitle, title, 0 );
+}
+
+static float XP( void ) {
+	return trap_Cvar_VariableValue( "hl_xp" );
+}
+
+static void Icon( float x, float y, float size, const char *name, const float *color ) {
+	Draw_Tinted( x, y, size, size, trap_R_RegisterShaderNoMip( name ), color );
+}
+
+// rank badge, name and progress
+static void RankCard( float x, float y ) {
+	int		xp, rank, lo, hi, prestige;
+
+	xp = (int)XP();
+	prestige = (int)trap_Cvar_VariableValue( "hl_prestige" );
+	rank = BG_RankForXP( xp );
+	lo = BG_XPForRank( rank );
+	hi = BG_XPForRank( rank + 1 );
+	Icon( x, y, 28, BG_RankIcon( rank, prestige ), colWhite );
+	Draw_Text( x + 34, y, 13, colTitle, BG_RankName( rank ), 0 );
+	Draw_Text( x + 34, y + 14, 10, colDim, prestige ? va( "Prestige %i  -  rank %i", prestige, rank + 1 ) : va( "Rank %i", rank + 1 ), 0 );
+	Draw_Rect( x + 34, y + 27, 130, 2.5f, colLine );
+	if ( hi > lo ) {
+		Draw_Rect( x + 34, y + 27, 130.0f * ( xp - lo ) / ( hi - lo ), 2.5f, colYellow );
+	}
 }
 
 static void MainMenu( void ) {
-	Title( "MODERN COMBAT ARENA" );
-	if ( Button( 40, 140, 190, 30, "PLAY", qfalse ) ) SetMenu( M_PLAY );
-	if ( Button( 40, 176, 190, 30, "JOIN SERVER", qfalse ) ) SetMenu( M_JOIN );
-	if ( Button( 40, 212, 190, 30, "LOADOUTS", qfalse ) ) SetMenu( M_LOADOUT );
-	if ( Button( 40, 248, 190, 30, "SETTINGS", qfalse ) ) SetMenu( M_SETTINGS );
-	if ( Button( 40, 284, 190, 30, "CONTROLS", qfalse ) ) SetMenu( M_CONTROLS );
-	if ( Button( 40, 334, 190, 30, "QUIT", qfalse ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
-	Draw_Text( 40, 456, 7, colDim, "Built on ioquake3 (GPL). All art, sound and maps are original.", 0 );
+	Draw_Head( 56, 52, 72, colTitle, "HARDLINE", 0 );
+	Draw_Font( 59, 144, 14, colOlive, "MULTIPLAYER", 0, shd_body, font_body_w, 7 );
+	if ( Item( 0, 180, 340, 29, 58, "Start Game", qfalse, "Play Free-for-All, Team Deathmatch or Gun Game against bots." ) ) SetMenu( M_PLAY );
+	if ( Item( 0, 210, 340, 29, 58, "Join Server", qfalse, "Connect to a game by address." ) ) SetMenu( M_JOIN );
+	if ( Item( 0, 240, 340, 29, 58, "Create a Class", qfalse, "Choose your weapons and perk." ) ) SetMenu( M_LOADOUT );
+	if ( Item( 0, 270, 340, 29, 58, "Barracks", qfalse, "Your rank, XP and prestige." ) ) SetMenu( M_BARRACKS );
+	if ( Item( 0, 300, 340, 29, 58, "Options", qfalse, "Video, sound and mouse settings." ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 330, 340, 29, 58, "Controls", qfalse, "Key bindings." ) ) SetMenu( M_CONTROLS );
+	if ( Item( 0, 376, 340, 29, 58, "Quit", qfalse, "Leave the game." ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
+	RankCard( scr_w - 210, 440 );
 }
 
 static void PlayMenu( void ) {
 	int		d;
 
-	Title( "SKIRMISH / HOST" );
-	Draw_Text( 40, 126, 10, colDim, "MODE", 0 );
-	if ( Button( 170, 120, 134, 24, "FREE FOR ALL", mode == 0 ) ) { mode = 0; limit = 30; }
-	if ( Button( 306, 120, 134, 24, "TEAM DEATHMATCH", mode == 1 ) ) { mode = 1; limit = 50; }
-	if ( Button( 442, 120, 110, 24, "GUN GAME", mode == 2 ) ) mode = 2;
+	Title( "START GAME" );
+	Draw_Text( 40, 122, 13, colDim, "Mode", 0 );
+	if ( Button( 180, 118, 108, 22, "Free-for-All", mode == 0 ) ) { mode = 0; limit = 30; }
+	if ( Button( 291, 118, 136, 22, "Team Deathmatch", mode == 1 ) ) { mode = 1; limit = 50; }
+	if ( Button( 430, 118, 88, 22, "Gun Game", mode == 2 ) ) mode = 2;
 
-	d = Stepper( 40, 154, "MAP", mapTitles[mapIndex] );
+	d = Stepper( 40, 154, "Map", mapTitles[mapIndex] );
 	mapIndex = ( mapIndex + d + NUM_MAPS ) % NUM_MAPS;
-	Draw_Text( 40, 180, 8, colDim, mapBlurbs[mapIndex], 0 );
+	Draw_Text( 40, 179, 11, colDim, mapBlurbs[mapIndex], 0 );
 
-	bots += Stepper( 40, 200, "BOTS", va( "%i", bots ) );
+	bots += Stepper( 40, 200, "Bots", va( "%i", bots ) );
 	if ( bots < 0 ) bots = 0;
 	if ( bots > 15 ) bots = 15;
-	d = skill + Stepper( 40, 226, "BOT SKILL", skill == 1 ? "Recruit" : skill == 2 ? "Regular" : "Veteran" );
+	d = skill + Stepper( 40, 226, "Bot skill", skill == 1 ? "Recruit" : skill == 2 ? "Regular" : "Veteran" );
 	skill = d < 1 ? 1 : d > 3 ? 3 : d;
 	if ( mode == 2 ) {
 		d = (int)trap_Cvar_VariableValue( "hl_ggKills" );
 		if ( d < 1 ) d = 2;
-		d += Stepper( 40, 252, "KILLS PER LEVEL", va( "%i", d ) );
+		d += Stepper( 40, 252, "Kills per level", va( "%i", d ) );
 		trap_Cvar_Set( "hl_ggKills", va( "%i", d < 1 ? 1 : d > 5 ? 5 : d ) );
 	} else {
-		limit += 5 * Stepper( 40, 252, "SCORE LIMIT", va( "%i", limit ) );
+		limit += 5 * Stepper( 40, 252, "Score limit", va( "%i", limit ) );
 	}
 	if ( limit < 5 ) limit = 5;
 	if ( limit > 200 ) limit = 200;
-	minutes += Stepper( 40, 278, "TIME LIMIT", va( "%i min", minutes ) );
+	minutes += Stepper( 40, 278, "Time limit", va( "%i min", minutes ) );
 	if ( minutes < 1 ) minutes = 1;
 	if ( minutes > 60 ) minutes = 60;
 
-	if ( Button( 40, 330, 190, 34, "DEPLOY", qtrue ) ) {
+	if ( Item( 0, 330, 260, 30, 40, "Start Match", qtrue, NULL ) ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, va( "g_gametype %i; hl_bots %i; hl_skill %i; fraglimit %i; timelimit %i; map %s\n",
 			mode == 1 ? GT_TEAM : mode == 2 ? GT_GUNGAME : GT_FFA, bots, skill, limit, minutes, maps[mapIndex] ) );
 		SetMenu( M_NONE );
 	}
-	if ( Button( 240, 330, 100, 34, "BACK", qfalse ) ) Back();
 }
 
 static void JoinMenu( void ) {
 	Title( "JOIN SERVER" );
-	Draw_Text( 40, 150, 10, colDim, "ADDRESS  (click to type)", 0 );
+	Draw_Text( 40, 150, 13, colDim, "Address  (click to type)", 0 );
 	if ( Button( 40, 168, 300, 26, va( "%s%s", address, field == 1 ? "_" : "" ), qfalse ) ) field = 1;
-	if ( Button( 40, 210, 140, 30, "CONNECT", qtrue ) && address[0] ) {
+	if ( Button( 40, 210, 140, 30, "Connect", qtrue ) && address[0] ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, va( "connect \"%s\"\n", address ) );
 		SetMenu( M_NONE );
 	}
-	if ( Button( 190, 210, 100, 30, "BACK", qfalse ) ) Back();
 }
 
-static void StatBar( float x, float y, const char *label, float frac ) {
-	if ( frac > 1 ) frac = 1;
-	if ( frac < 0.04f ) frac = 0.04f;
-	Draw_Text( x, y, 8, colDim, label, 0 );
-	Draw_Rect( x + 62, y + 2, 66, 5, colShadow );
-	Draw_Rect( x + 62, y + 2, 66 * frac, 5, colAccent );
-}
+static void StatBar( float x, float y, float w, const char *label, float frac ) {
+	int		i, n;
 
-static void WeaponStats( float x, float y, int w ) {
-	const weaponDef_t	*d = &bg_weapons[w];
-
-	StatBar( x, y, "DAMAGE", d->damage * d->pellets / 126.0f );
-	StatBar( x, y + 11, "FIRE RATE", 100.0f / d->fireMsec * 0.75f );
-	StatBar( x, y + 22, "RANGE", d->farRange / 3600.0f );
-	StatBar( x, y + 33, "CONTROL", 1 - d->kickPitch / 4.5f );
-	StatBar( x, y + 44, "MOBILITY", ( d->moveScale - 0.82f ) * 4 );
+	frac = frac > 1 ? 1 : frac < 0.05f ? 0.05f : frac;
+	Draw_Text( x, y - 2, 11, colText, label, 0 );
+	n = (int)( frac * ( w - 80 ) / 11 );
+	for ( i = 0 ; i <= n ; i++ ) {
+		Draw_Rect( x + 80 + i * 11, y, 9, 8, colOlive );
+	}
 }
 
 static void LoadoutMenu( void ) {
-	int		i, p, s, perk, sel;
-	char	cur[32];
-	float	x, y;
+	int						i, p, s, perk, sel, d;
+	char					cur[32];
+	float					px, pw, cw, y;
+	static int				shown;		// weapon in the details panel
+	const weaponDef_t		*w;
 
-	Title( "LOADOUTS" );
+	Title( "CREATE A CLASS" );
 	sel = (int)trap_Cvar_VariableValue( "hl_class" ) % NUM_CLASSES;
 	for ( i = 0 ; i < NUM_CLASSES ; i++ ) {
-		if ( Button( 40, 112 + i * 28, 140, 24, va( "%s%s", bg_classNames[i], i == sel ? " *" : "" ), i == editClass ) ) {
+		if ( Item( 0, 110 + i * 29, 200, 28, 40, va( "%s%s", bg_classNames[i], i == sel ? "  *" : "" ), i == editClass, NULL ) ) {
 			editClass = i;
+			shown = 0;
 		}
 	}
 	Q_strncpyz( cur, CvarString( va( "hl_class%i", editClass + 1 ) ), sizeof( cur ) );
 	BG_ParseLoadout( cur, &p, &s, &perk );
 
-	x = 200;
-	Draw_Text( x, 100, 9, colDim, "PRIMARY", 0 );
+	// the details panel moves left and narrows on 4:3 screens
+	px = scr_w < 760 ? 366 : 440;
+	cw = px - 222;
+	pw = scr_w - px - 14;
+	if ( pw > 373 ) pw = 373;
+
+	Draw_Text( 207, 100, 10, colOlive, "PRIMARY", 0 );
 	for ( i = 0 ; i < NUM_PRIMARIES ; i++ ) {
-		if ( Button( x, 112 + i * 28, 130, 24, bg_weapons[bg_primaries[i]].name, i == p ) ) p = i;
+		if ( Button( 207, 112 + i * 23, cw, 21, bg_weapons[bg_primaries[i]].name, i == p ) ) { p = i; shown = bg_primaries[i]; }
 	}
-	WeaponStats( x, 260, bg_primaries[p] );
-
-	x = 340;
-	Draw_Text( x, 100, 9, colDim, "SECONDARY", 0 );
+	Draw_Text( 207, 233, 10, colOlive, "SIDEARM", 0 );
 	for ( i = 0 ; i < NUM_SECONDARIES ; i++ ) {
-		if ( Button( x, 112 + i * 28, 118, 24, bg_weapons[bg_secondaries[i]].name, i == s ) ) s = i;
+		if ( Button( 207, 245 + i * 23, cw, 21, bg_weapons[bg_secondaries[i]].name, i == s ) ) { s = i; shown = bg_secondaries[i]; }
 	}
-	WeaponStats( x - 2, 260, bg_secondaries[s] );
+	Draw_Text( 207, 297, 10, colOlive, "PERK", 0 );
+	d = 0;
+	if ( Button( 207, 309, 20, 21, "<", qfalse ) ) d = -1;
+	if ( Button( 207 + cw - 20, 309, 20, 21, ">", qfalse ) ) d = 1;
+	perk = ( perk + d + NUM_PERKS ) % NUM_PERKS;
+	Draw_Rect( 229, 309, cw - 44, 21, colPanel );
+	Draw_Text( 207 + cw / 2, 313, 13, colWhite, bg_perkNames[perk], 1 );
 
-	x = 510;
-	Draw_Text( x, 100, 9, colDim, "PERK", 0 );
-	for ( i = 0 ; i < NUM_PERKS ; i++ ) {
-		if ( Button( x, 112 + i * 28, 118, 24, bg_perkNames[i], i == perk ) ) perk = i;
-	}
-	y = 232;
-	Draw_Text( 340, 326, 8, colWhite, va( "%s: %s", bg_perkNames[perk], bg_perkDesc[perk] ), 0 );
+	if ( !shown ) shown = bg_primaries[p];
+	w = &bg_weapons[shown];
+	Draw_Rect( px, 100, pw, 313, colPanel );
+	Draw_Rect( px, 100, pw, 1, colLine );
+	Draw_Rect( px, 413, pw, 1, colLine );
+	Draw_Head( px + 16, 108, 23, colTitle, w->name, 0 );
+	Draw_Text( px + 16, 137, 11, colDim, va( "%i rounds  -  %s", w->mag, w->automatic ? "automatic" : "semi-automatic" ), 0 );
+	Draw_Tinted( px + 12, 152, pw - 24, ( pw - 24 ) / 2 > 150 ? 150 : ( pw - 24 ) / 2,
+		trap_R_RegisterShaderNoMip( va( "gfx/menu/w_%s", w->file ) ), colWhite );
+	y = 318;
+	StatBar( px + 16, y, pw - 32, "Damage", w->damage * w->pellets / 126.0f );
+	StatBar( px + 16, y + 14, pw - 32, "Fire rate", 72.0f / w->fireMsec );
+	StatBar( px + 16, y + 28, pw - 32, "Range", w->farRange / 3600.0f );
+	StatBar( px + 16, y + 42, pw - 32, "Control", 1 - w->kickPitch / 4.5f );
+	StatBar( px + 16, y + 56, pw - 32, "Mobility", ( w->moveScale - 0.82f ) * 4 );
+	Draw_Text( px + 16, 394, 11, colText, va( "%s: %s", bg_perkNames[perk], bg_perkDesc[perk] ), 0 );
 
 	Com_sprintf( cur, sizeof( cur ), "%i %i %i", p, s, perk );
 	trap_Cvar_Set( va( "hl_class%i", editClass + 1 ), cur );
 	if ( sel == editClass ) {
 		trap_Cvar_Set( "hl_loadout", cur );
 	}
+	hint = "Every class carries a knife and frags. Changes apply on your next spawn.";
 
-	if ( Button( 200, 360, 160, 32, "EQUIP CLASS", sel != editClass ) ) {
+	if ( Item( 0, 352, 200, 28, 40, sel == editClass ? "Equipped" : "Equip Class", qfalse, NULL ) ) {
 		trap_Cvar_Set( "hl_class", va( "%i", editClass ) );
 		trap_Cvar_Set( "hl_loadout", cur );
 		if ( parentMenu == M_NONE ) SetMenu( M_NONE );
 	}
-	if ( Button( 370, 360, 100, 32, "BACK", qfalse ) ) Back();
-	Draw_Text( 200, 400, 8, colDim, "Every class carries a knife and frags. Changes apply on your next spawn.", 0 );
+}
+
+static void BarracksMenu( void ) {
+	int		xp, rank, lo, hi, prestige, i;
+	float	x;
+	vec4_t	faded;
+
+	Title( "BARRACKS" );
+	xp = (int)XP();
+	prestige = (int)trap_Cvar_VariableValue( "hl_prestige" );
+	rank = BG_RankForXP( xp );
+	lo = BG_XPForRank( rank );
+	hi = BG_XPForRank( rank + 1 );
+
+	Draw_Rect( 40, 100, 520, 130, colPanel );
+	Icon( 58, 112, 96, BG_RankIcon( rank, prestige ), colWhite );
+	Draw_Head( 176, 112, 26, colTitle, BG_RankName( rank ), 0 );
+	Draw_Text( 176, 147, 13, colDim, va( "Rank %i of %i   -   Prestige %i", rank + 1, NUM_RANKS, prestige ), 0 );
+	Draw_Rect( 176, 172, 366, 9, colBlack );
+	if ( rank < NUM_RANKS - 1 ) {
+		Draw_Rect( 176, 172, 366.0f * ( xp - lo ) / ( hi - lo ), 9, colYellow );
+		Draw_Text( 176, 186, 12, colText, va( "%i XP to go", hi - xp ), 0 );
+		Icon( 524, 185, 18, BG_RankIcon( rank + 1, 0 ), colWhite );
+		Draw_Text( 520, 186, 12, colText, va( "Next: %s", BG_RankName( rank + 1 ) ), 2 );
+	} else {
+		Draw_Rect( 176, 172, 366, 9, colYellow );
+		Draw_Text( 176, 186, 12, colText, "Highest rank reached", 0 );
+	}
+	Draw_Text( 176, 207, 11, colDim, va( "Kill %i   Headshot +%i   Knife +%i   Match %i   Win +%i",
+		XP_KILL, XP_HEADSHOT, XP_KNIFE, XP_MATCH, XP_WIN ), 0 );
+
+	Draw_Text( 40, 244, 10, colOlive, "PRESTIGE", 0 );
+	Vector4Set( faded, 0.25f, 0.25f, 0.25f, 0.55f );
+	for ( i = 1 ; i <= MAX_PRESTIGE ; i++ ) {
+		x = 40 + ( i - 1 ) * 53;
+		Draw_Rect( x, 258, 49, 62, i == prestige ? colPick : colPanel );
+		Icon( x + 5, 262, 40, BG_RankIcon( 0, i ), i <= prestige ? colWhite : faded );
+		Draw_Text( x + 24, 304, 11, i <= prestige ? colWhite : colDim, va( "%i", i ), 1 );
+	}
+
+	if ( prestige >= MAX_PRESTIGE ) {
+		Draw_Text( 40, 338, 13, colYellow, "Maximum prestige.", 0 );
+	} else if ( rank < NUM_RANKS - 1 ) {
+		Draw_Text( 40, 338, 12, colDim, va( "Reach %s to enter the next prestige.", BG_RankName( NUM_RANKS - 1 ) ), 0 );
+	} else if ( Item( 0, 336, 300, 28, 40, confirmPrestige ? "Click again to confirm" : "Enter Prestige", confirmPrestige,
+			"Your rank and XP start over. You keep the new emblem." ) ) {
+		if ( confirmPrestige ) {
+			trap_Cvar_Set( "hl_prestige", va( "%i", prestige + 1 ) );
+			trap_Cvar_Set( "hl_xp", "0" );
+			confirmPrestige = 0;
+		} else {
+			confirmPrestige = 1;
+		}
+	}
 }
 
 static float Adjust( float y, const char *label, const char *cvar, float step, float lo, float hi, const char *fmt ) {
@@ -423,31 +536,34 @@ static void SettingsMenu( void ) {
 	int		full, w, d, i;
 	static const int	res[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
 
-	Title( "SETTINGS" );
-	Draw_Text( 40, 121, 10, colDim, "NAME", 0 );
-	if ( Button( 170, 116, 170, 20, va( "%s%s", playerName, field == 2 ? "_" : "" ), qfalse ) ) field = 2;
-	Adjust( 142, "SENSITIVITY", "sensitivity", 0.5f, 0.5f, 30, "%.1f" );
-	Adjust( 168, "ADS SENSITIVITY", "cg_adsSensitivity", 0.1f, 0.2f, 2, "%.1f" );
-	Adjust( 194, "FIELD OF VIEW", "cg_fov", 5, 60, 110, "%.0f" );
-	Adjust( 220, "VOLUME", "s_volume", 0.1f, 0, 1, "%.1f" );
-	Adjust( 246, "BRIGHTNESS", "r_gamma", 0.1f, 0.7f, 1.8f, "%.1f" );
+	Title( "OPTIONS" );
+	Draw_Text( 40, 119, 13, colDim, "Name", 0 );
+	if ( Button( 180, 116, 154, 20, va( "%s%s", playerName, field == 2 ? "_" : "" ), qfalse ) ) field = 2;
+	Adjust( 142, "Sensitivity", "sensitivity", 0.5f, 0.5f, 30, "%.1f" );
+	Adjust( 168, "Aim sensitivity", "cg_adsSensitivity", 0.1f, 0.2f, 2, "%.1f" );
+	Adjust( 194, "Field of view", "cg_fov", 5, 60, 110, "%.0f" );
+	Adjust( 220, "Volume", "s_volume", 0.1f, 0, 1, "%.1f" );
+	Adjust( 246, "Brightness", "r_gamma", 0.1f, 0.7f, 1.8f, "%.1f" );
 
 	full = (int)trap_Cvar_VariableValue( "r_fullscreen" );
-	if ( Stepper( 40, 272, "FULLSCREEN", full ? "On" : "Off" ) ) {
+	if ( Stepper( 40, 272, "Fullscreen", full ? "On" : "Off" ) ) {
 		trap_Cvar_Set( "r_fullscreen", full ? "0" : "1" );
+	}
+	i = (int)trap_Cvar_VariableValue( "cg_killcam" );
+	if ( Stepper( 40, 324, "Kill cam", i ? "On" : "Off" ) ) {
+		trap_Cvar_Set( "cg_killcam", i ? "0" : "1" );
 	}
 	w = (int)trap_Cvar_VariableValue( "r_customwidth" );
 	for ( i = 4 ; i > 0 && res[i][0] > w ; i-- ) {
 	}
-	d = Stepper( 40, 298, "RESOLUTION", va( "%ix%i", res[i][0], res[i][1] ) );
+	d = Stepper( 40, 298, "Resolution", va( "%ix%i", res[i][0], res[i][1] ) );
 	if ( d ) {
 		i = ( i + d + 5 ) % 5;
 		trap_Cvar_Set( "r_mode", "-1" );
 		trap_Cvar_Set( "r_customwidth", va( "%i", res[i][0] ) );
 		trap_Cvar_Set( "r_customheight", va( "%i", res[i][1] ) );
 	}
-	if ( Button( 40, 340, 190, 30, "APPLY VIDEO", qfalse ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
-	if ( Button( 240, 340, 100, 30, "BACK", qfalse ) ) Back();
+	if ( Item( 0, 360, 260, 28, 40, "Apply Video", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
 }
 
 static void ControlsMenu( void ) {
@@ -461,49 +577,53 @@ static void ControlsMenu( void ) {
 
 	Title( "CONTROLS" );
 	for ( i = 0 ; i < 13 ; i++ ) {
-		Draw_Rect( 40, 110 + i * 20, 380, 18, colPanel );
-		Draw_Text( 48, 114 + i * 20, 9, colDim, rows[i][0], 0 );
-		Draw_Text( 412, 114 + i * 20, 9, colWhite, rows[i][1], 2 );
+		Draw_Rect( 40, 94 + i * 21, 380, 19, colPanel );
+		Draw_Text( 48, 96 + i * 21, 13, colDim, rows[i][0], 0 );
+		Draw_Text( 412, 96 + i * 21, 13, colWhite, rows[i][1], 2 );
 	}
-	if ( Button( 40, 384, 100, 30, "BACK", qfalse ) ) Back();
 }
 
 static void InGameMenu( void ) {
 	char	info[MAX_INFO_STRING];
-	float	x;
 	int		gt;
 
-	x = scr_w / 2 - 100;
 	trap_GetConfigString( CS_SERVERINFO, info, sizeof( info ) );
 	gt = atoi( Info_ValueForKey( info, "g_gametype" ) );
-	Draw_Rect( x - 20, 80, 240, 320, colPanel );
-	Draw_Text( x + 100, 96, 20, colWhite, "HARDLINE", 1 );
-	if ( Button( x, 130, 200, 28, "RESUME", qfalse ) ) SetMenu( M_NONE );
-	if ( Button( x, 162, 200, 28, "LOADOUTS", qfalse ) ) SetMenu( M_LOADOUT );
+	Draw_Grad( 0, 0, 420, 480, colBlack, qfalse );
+	Draw_Head( 40, 60, 40, colTitle, "HARDLINE", 0 );
+	if ( Item( 0, 130, 280, 28, 40, "Resume", qfalse, NULL ) ) SetMenu( M_NONE );
+	if ( Item( 0, 160, 280, 28, 40, "Change Class", qfalse, NULL ) ) SetMenu( M_LOADOUT );
 	if ( gt == GT_TEAM ) {
-		if ( Button( x, 194, 98, 28, "JOIN RED", qfalse ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team red\n" ); SetMenu( M_NONE ); }
-		if ( Button( x + 102, 194, 98, 28, "JOIN BLUE", qfalse ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team blue\n" ); SetMenu( M_NONE ); }
-	} else if ( Button( x, 194, 200, 28, "JOIN FIGHT", qfalse ) ) {
+		if ( Item( 0, 190, 280, 28, 40, "Join Red", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team red\n" ); SetMenu( M_NONE ); }
+		if ( Item( 0, 220, 280, 28, 40, "Join Blue", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team blue\n" ); SetMenu( M_NONE ); }
+	} else if ( Item( 0, 190, 280, 28, 40, "Join Fight", qfalse, NULL ) ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team free\n" );
 		SetMenu( M_NONE );
 	}
-	if ( Button( x, 226, 200, 28, "SPECTATE", qfalse ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team spectator\n" ); SetMenu( M_NONE ); }
-	if ( Button( x, 258, 200, 28, "SETTINGS", qfalse ) ) SetMenu( M_SETTINGS );
-	if ( Button( x, 290, 200, 28, "LEAVE MATCH", qfalse ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" ); }
-	if ( Button( x, 322, 200, 28, "QUIT GAME", qfalse ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
+	if ( Item( 0, 250, 280, 28, 40, "Spectate", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team spectator\n" ); SetMenu( M_NONE ); }
+	if ( Item( 0, 280, 280, 28, 40, "Barracks", qfalse, NULL ) ) SetMenu( M_BARRACKS );
+	if ( Item( 0, 310, 280, 28, 40, "Options", qfalse, NULL ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 350, 280, 28, 40, "Leave Match", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
+	if ( Item( 0, 380, 280, 28, 40, "Quit Game", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
 }
 
+// the photo, cropped to the screen's shape
 static void Backdrop( void ) {
-	vec4_t	c;
-	int		i;
+	float	s;
 
-	Vector4Set( c, 0.045f, 0.055f, 0.065f, 1 );
-	Draw_Rect( 0, 0, scr_w, 480, c );
-	Vector4Set( c, 0.3f, 0.36f, 0.4f, 0.07f );
-	for ( i = 0 ; i < 30 ; i++ ) {
-		Draw_Rect( i * 40, 0, 1, 480, c );
-		Draw_Rect( 0, i * 40, scr_w, 1, c );
-	}
+	s = scr_w / 480 / 2;
+	if ( s > 1 ) s = 1;
+	trap_R_SetColor( colWhite );
+	Draw_Part( 0, 0, scr_w, 480, ( 1 - s ) / 2, 0, ( 1 + s ) / 2, 1, trap_R_RegisterShaderNoMip( "gfx/menu/bg" ) );
+	trap_R_SetColor( NULL );
+	Draw_Grad( 0, 0, 470, 480, colPanel, qfalse );
+}
+
+static void Bars( void ) {
+	Draw_Rect( 0, 0, scr_w, 34, colBlack );
+	Draw_Rect( 0, 34, scr_w, 1, colLine );
+	Draw_Rect( 0, 434, scr_w, 46, colBlack );
+	Draw_Rect( 0, 433, scr_w, 1, colLine );
 }
 
 static void UI_Refresh( int time ) {
@@ -513,14 +633,18 @@ static void UI_Refresh( int time ) {
 		click = rclick = qfalse;
 		return;
 	}
+	hint = NULL;
 	trap_GetClientState( &cs );
-	if ( cs.connState != CA_ACTIVE ) {
-		Backdrop();
-	} else if ( menu != M_INGAME ) {
-		vec4_t	c;
+	if ( menu != M_INGAME ) {
+		if ( cs.connState != CA_ACTIVE ) {
+			Backdrop();
+		} else {
+			vec4_t	c;
 
-		Vector4Set( c, 0.02f, 0.03f, 0.04f, 0.9f );
-		Draw_Rect( 0, 0, scr_w, 480, c );
+			Vector4Set( c, 0.02f, 0.025f, 0.015f, 0.9f );
+			Draw_Rect( 0, 0, scr_w, 480, c );
+		}
+		Bars();
 	}
 	switch ( menu ) {
 	case M_MAIN: MainMenu(); break;
@@ -530,11 +654,18 @@ static void UI_Refresh( int time ) {
 	case M_SETTINGS: SettingsMenu(); break;
 	case M_CONTROLS: ControlsMenu(); break;
 	case M_INGAME: InGameMenu(); break;
+	case M_BARRACKS: BarracksMenu(); break;
 	default: break;
 	}
+	if ( menu != M_MAIN && menu != M_INGAME ) {
+		if ( Item( 0, 444, 120, 26, 40, "Back", qfalse, NULL ) ) Back();
+	}
+	if ( hint ) {
+		Draw_Text( menu == M_MAIN ? 58 : 140, 450, 12, colDim, hint, 0 );
+	}
 	// cursor
-	Draw_Rect( mx - 1, my - 6, 2, 12, colAccent );
-	Draw_Rect( mx - 6, my - 1, 12, 2, colAccent );
+	Draw_Rect( mx - 1, my - 7, 2, 14, colYellow );
+	Draw_Rect( mx - 7, my - 1, 14, 2, colYellow );
 	click = rclick = qfalse;
 }
 
@@ -543,9 +674,10 @@ static void DrawConnect( void ) {
 
 	trap_GetClientState( &cs );
 	Backdrop();
-	Draw_Text( scr_w / 2, 200, 28, colWhite, "HARDLINE", 1 );
-	Draw_Text( scr_w / 2, 246, 11, colDim, va( "Connecting to %s...", cs.servername ), 1 );
+	Bars();
+	Draw_Head( scr_w / 2, 190, 40, colTitle, "HARDLINE", 1 );
+	Draw_Text( scr_w / 2, 250, 14, colDim, va( "Connecting to %s...", cs.servername ), 1 );
 	if ( cs.messageString[0] ) {
-		Draw_Text( scr_w / 2, 270, 10, colRed, cs.messageString, 1 );
+		Draw_Text( scr_w / 2, 274, 13, colRed, cs.messageString, 1 );
 	}
 }

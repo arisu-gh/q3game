@@ -190,9 +190,24 @@ static void Explosion( vec3_t origin ) {
 	}
 }
 
+void CG_Tracer( const vec3_t start, const vec3_t end ) {
+	localEnt_t	*le = AllocLocal( LE_TRACER, 800 );
+
+	VectorCopy( start, le->origin );
+	VectorCopy( end, le->vel );
+}
+
+void CG_AddEffects( void ) {
+	AddLocals();
+}
+
+void CG_ClearEffects( void ) {
+	memset( locals, 0, sizeof( locals ) );
+}
+
 // ---------------- events ----------------
 
-static const char *ModName( int mod ) {
+const char *CG_ModName( int mod ) {
 	switch ( mod ) {
 	case MOD_GAUNTLET: return "Knife";
 	case MOD_SHOTGUN: return "M870";
@@ -220,21 +235,24 @@ static void Obituary( entityState_t *es ) {
 	tn = cgs.clients[target].name;
 	tc = target == cg.snap->ps.clientNum ? "^3" : CG_Team( target ) == TEAM_RED ? "^1" : CG_Team( target ) == TEAM_BLUE ? "^4" : "^7";
 	if ( attacker < 0 || attacker >= MAX_CLIENTS || attacker == target ) {
-		CG_AddFeed( cg.feed, va( "%s%s ^7[%s]", tc, tn, ModName( es->eventParm ) ) );
+		CG_AddFeed( cg.feed, va( "%s%s ^7[%s]", tc, tn, CG_ModName( es->eventParm ) ) );
 	} else {
 		an = cgs.clients[attacker].name;
 		ac = attacker == cg.snap->ps.clientNum ? "^3" : CG_Team( attacker ) == TEAM_RED ? "^1" : CG_Team( attacker ) == TEAM_BLUE ? "^4" : "^7";
-		CG_AddFeed( cg.feed, va( "%s%s ^7[%s] %s%s", ac, an, ModName( es->eventParm ), tc, tn ) );
+		CG_AddFeed( cg.feed, va( "%s%s ^7[%s] %s%s", ac, an, CG_ModName( es->eventParm ), tc, tn ) );
 	}
 	if ( attacker == cg.snap->ps.clientNum && target != attacker ) {
 		cg.killTime = cg.time;
-		Com_sprintf( cg.killText, sizeof( cg.killText ), "ELIMINATED  %s", tn );
+		Q_strncpyz( cg.killText, tn, sizeof( cg.killText ) );
 		trap_S_StartLocalSound( media.kill, CHAN_LOCAL_SOUND );
 	}
 	if ( target == cg.snap->ps.clientNum ) {
 		cg.deathTime = cg.time;
+		if ( attacker != target ) {
+			CG_KillcamStart( attacker, es->eventParm );
+		}
 		if ( attacker >= 0 && attacker < MAX_CLIENTS && attacker != target ) {
-			Com_sprintf( cg.centerText, sizeof( cg.centerText ), "Killed by %s  [%s]", cgs.clients[attacker].name, ModName( es->eventParm ) );
+			Com_sprintf( cg.centerText, sizeof( cg.centerText ), "Killed by %s  [%s]", cgs.clients[attacker].name, CG_ModName( es->eventParm ) );
 		} else {
 			Q_strncpyz( cg.centerText, "You died", sizeof( cg.centerText ) );
 		}
@@ -298,6 +316,10 @@ void CG_EntityEvent( centity_t *cent, int event, int parm, vec3_t origin ) {
 	int				num;
 
 	es = &cent->currentState;
+	// live impacts would be out of place in a replay
+	if ( cg.kcState == KC_PLAYING && ( event == EV_BULLET_HIT_FLESH || event == EV_BULLET_HIT_WALL || event == EV_MISSILE_MISS ) ) {
+		return;
+	}
 	num = es->number;
 	if ( es->eType == ET_PLAYER ) {
 		num = es->clientNum;
@@ -438,7 +460,7 @@ static void AddPart( refEntity_t *re, qhandle_t model, qhandle_t shader, const v
 	trap_R_AddRefEntityToScene( re );
 }
 
-static void Player( centity_t *cent ) {
+void CG_AddSoldier( centity_t *cent ) {
 	entityState_t	*es;
 	refEntity_t		root, pelvis, torso, head, part, knee, elbow;
 	vec3_t			feet, axis[3], angles, vel, move, light;
@@ -661,7 +683,7 @@ static void AddEntities( void ) {
 				&& cg.predicted.stats[STAT_HEALTH] <= 0 ) {
 				continue;
 			}
-			Player( cent );
+			CG_AddSoldier( cent );
 		} else if ( cent->currentState.eType == ET_MISSILE ) {
 			memset( &re, 0, sizeof( re ) );
 			re.hModel = media.nade;
@@ -907,6 +929,18 @@ static void ViewWeapon( void ) {
 }
 
 void CG_DrawScene( void ) {
+	int		i;
+
+	if ( CG_KillcamActive() ) {
+		// keep the live entities up to date while their past is on screen
+		for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
+			if ( cg_entities[cg.snap->entities[i].number].currentState.eType < ET_EVENTS ) {
+				CalcEntityLerp( &cg_entities[cg.snap->entities[i].number] );
+			}
+		}
+		CG_DrawKillcam();
+		return;
+	}
 	CalcView();
 	AddEntities();
 	AddMarks();

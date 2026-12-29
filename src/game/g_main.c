@@ -324,7 +324,18 @@ void G_CalculateRanks( void ) {
 }
 
 static void G_EndMatch( const char *reason ) {
-	int		i;
+	int		i, won, winner;
+
+	// the winning team, or whoever has the most points
+	winner = level.teamScores[TEAM_RED] > level.teamScores[TEAM_BLUE] ? TEAM_RED
+		: level.teamScores[TEAM_BLUE] > level.teamScores[TEAM_RED] ? TEAM_BLUE : -1;
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( g_clients[i].connected == 2 && g_clients[i].team != TEAM_SPECTATOR ) {
+			won = g_gametype.integer == GT_TEAM ? g_clients[i].team == winner
+				: g_clients[i].ps.persistant[PERS_RANK] == 0;
+			G_GiveXP( &g_entities[i], won ? XP_MATCH + XP_WIN : XP_MATCH, won ? "Victory" : "Match Complete" );
+		}
+	}
 
 	level.intermission = level.time;
 	trap_SetConfigstring( CS_INTERMISSION, reason );

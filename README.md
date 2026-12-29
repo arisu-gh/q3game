@@ -38,9 +38,22 @@ The game lands in `build/Release/`. Run `play-hardline` from there.
 | L | Loadouts |
 | Tab | Scores |
 
+## Ranks, prestige and kill cam
+
+Kills earn XP (100, plus 50 for a headshot or 25 for a knife), and so does
+finishing a match (200, plus 300 for winning). There are 55 ranks. At the top
+rank, **Barracks** offers **Enter Prestige**: rank and XP start over and you get
+one of 10 prestige emblems.
+
+When another player kills you, the kill cam replays it from their view. Click to
+skip it, or turn it off in Options.
+
+XP and prestige are saved in your own game config (`hl_xp`, `hl_prestige`), and
+servers trust what the client reports, so treat ranks as cosmetic.
+
 ## Multiplayer
 
-Choose **Play** to host (bots fill the empty slots) or **Join** to connect to an address.
+Choose **Start Game** to host (bots fill the empty slots) or **Join Server** to connect to an address.
 A dedicated server is included: `hardline-server +set g_gametype 3 +map depot`
 (`g_gametype` 0 is Free For All, 1 is Gun Game, 3 is Team Deathmatch).
 
@@ -55,9 +68,11 @@ last level wins. A knife kill costs the victim a level, as does killing yourself
 - `engine/` ioquake3 source (lightly changed: name, defaults, anti-aliasing fallback)
 - `src/` game, client and menu code
 - `data/` textures, models, sounds and maps
-- `tools/` generators for `data/` (`python3 tools/make_data.py`, needs numpy, Pillow and the DejaVu fonts)
+- `tools/` generators for `data/` (`python3 tools/make_data.py`, needs numpy, Pillow and the DejaVu fonts;
+  menu fonts are in `tools/fonts/`)
 
 ## Licence
 
 GPL v2 or later, see `COPYING.txt`. Based on id Software's Quake III Arena source
-and the ioquake3 project.
+and the ioquake3 project. The Anton and Roboto fonts are under the SIL Open Font
+License (see `tools/fonts/`).
