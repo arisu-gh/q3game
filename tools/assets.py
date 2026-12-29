@@ -708,6 +708,23 @@ def trigger(m, x0, x1, z, mat='black'):
     m.tube(mat, [(x0, 0, z), (x0 + 0.2, 0, z - 1.1), (x1 - 0.3, 0, z - 1.2), (x1 + 0.1, 0, z - 0.2)], [0.16] * 4, 8)
     m.tube('steel', [(x0 + 0.95, 0, z + 0.1), (x0 + 0.8, 0, z - 0.4), (x0 + 1.05, 0, z - 0.85)], [0.17, 0.14, 0.1], 8)
 
+def hollow(m, mat, z, r_in, profile, n=28):
+    """open tube along x: profile is (x, outer radius) pairs, r_in the bore"""
+    t = np.linspace(0, 2 * math.pi, n + 1)
+    out = np.stack((np.zeros_like(t), np.cos(t), np.sin(t)), 1)
+    U = np.stack((np.tile(t / (2 * math.pi) * 2, (2, 1)), np.array([[0.0] * len(t), [0.3] * len(t)])), -1)
+    def band(name, x0, r0, x1, r1, nrm):
+        P = np.stack([out * r + (x, 0, z) for x, r in ((x0, r0), (x1, r1))])
+        m.grid(name, P, np.stack((nrm, nrm)), U)
+    for (x0, r0), (x1, r1) in zip(profile, profile[1:]):
+        slope = (r0 - r1) / max(x1 - x0, 1e-6)
+        nrm = out + (slope, 0, 0)
+        band(mat, x0, r0, x1, r1, nrm / np.linalg.norm(nrm, axis=1, keepdims=True))
+    (xa, ra), (xb, rb) = profile[0], profile[-1]
+    band('black', xa, r_in, xb, r_in, -out)                             # inside of the bore
+    for x, r, face in ((xa, ra, -1.0), (xb, rb, 1.0)):                  # lens rims
+        band('black', x, r_in, x, r, np.tile((face, 0.0, 0.0), (len(t), 1)))
+
 def rifle(m):
     m.plate('gunmetal', [(-4.1, 0.25), (6, 0.25), (6, 2.0), (5.3, 2.3), (-3.2, 2.3), (-4.1, 1.8)], -0.82, 0.82, 0.24)
     m.plate('gunmetal', [(-3.9, 0.3), (-3.4, -0.9), (-1.3, -1.15), (-0.5, -0.6), (2.1, -0.6), (2.2, -1.5), (4.6, -1.5), (4.9, 0.3)], -0.72, 0.72, 0.18)
@@ -734,13 +751,16 @@ def rifle(m):
     m.box('black', 0.8, 3.6, -0.86, -0.78, 1.0, 1.75, 0.03)          # ejection port
     m.cyl('black', (-1.0, -0.7, 1.8), (-1.6, -1.05, 1.8), 0.3)
     m.box('black', -4.5, -3.9, -0.7, 0.7, 1.95, 2.3, 0.12)           # charging handle
-    # red dot optic: an open housing around the sight line at z = 4.2
-    m.plate('black', [(-1.6, 2.3), (1.6, 2.3), (1.3, 3.05), (-1.3, 3.05)], -0.7, 0.7, 0.16)
+    # tube red dot around the sight line at z = 4.2: mount, body, lens bells, turrets
+    m.plate('black', [(-1.3, 2.3), (1.3, 2.3), (1.0, 2.75), (-1.0, 2.75)], -0.6, 0.6, 0.14)
+    m.box('black', -0.6, 0.6, -0.45, 0.45, 2.65, 2.95, 0.1)
+    hollow(m, 'gunmetal', 4.2, 1.18, [(-1.75, 1.34), (-1.65, 1.50), (-1.05, 1.50), (-0.9, 1.36),
+                                      (0.9, 1.36), (1.05, 1.52), (1.65, 1.52), (1.75, 1.36)])
+    m.cyl('black', (0, 0, 5.45), (0, 0, 5.95), 0.42)                  # elevation turret
+    m.cyl('black', (0, -1.25, 4.2), (0, -1.85, 4.2), 0.46)            # windage turret
+    m.cyl('steel', (0, -1.85, 4.2), (0, -1.95, 4.2), 0.2, n=10)
     for s in (-1, 1):
-        m.box('black', -0.4, 0.4, s * 1.18 - 0.17, s * 1.18 + 0.17, 3.0, 5.15, 0.14)
-    m.box('black', -0.45, 0.45, -1.32, 1.32, 5.08, 5.45, 0.16)
-    m.box('black', -0.45, 0.45, -1.2, 1.2, 3.0, 3.25, 0.1)
-    m.cyl('gunmetal', (0, -1.35, 3.6), (0, -1.75, 3.6), 0.38)
+        m.cyl('steel', (s * 0.7, -0.5, 2.65), (s * 0.7, -0.75, 2.65), 0.16, n=8)
     m.box('black', 10.9, 11.3, -0.16, 0.16, 2.25, 3.0, 0.06)
 
 def smg(m):
