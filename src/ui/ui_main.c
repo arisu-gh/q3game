@@ -81,8 +81,13 @@ int UI_Main( int command, int arg0, int arg1 ) {
 	case UI_REFRESH:
 		UI_Refresh( arg0 );
 		return 0;
-	case UI_IS_FULLSCREEN:
-		return menu != M_NONE && menu != M_INGAME && parentMenu != M_INGAME;
+	case UI_IS_FULLSCREEN: {
+		uiClientState_t	cs;
+
+		// in a match the game must keep drawing behind the menu, or the screen smears
+		trap_GetClientState( &cs );
+		return menu != M_NONE && cs.connState != CA_ACTIVE;
+	}
 	case UI_SET_ACTIVE_MENU:
 		if ( arg0 == UIMENU_NONE ) {
 			SetMenu( M_NONE );
@@ -532,9 +537,39 @@ static float Adjust( float y, const char *label, const char *cvar, float step, f
 	return v;
 }
 
+#define MAX_RES		24
+
+// the engine lists what the display supports in r_availableModes
+static int Resolutions( int res[][2] ) {
+	static const int	fallback[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 } };
+	const char			*s;
+	int					n, w, h;
+
+	n = 0;
+	for ( s = CvarString( "r_availableModes" ) ; *s && n < MAX_RES ; ) {
+		w = atoi( s );
+		while ( *s >= '0' && *s <= '9' ) s++;
+		h = *s == 'x' ? atoi( s + 1 ) : 0;
+		while ( *s && *s != ' ' ) s++;
+		while ( *s == ' ' ) s++;
+		if ( w >= 1024 && h >= 600 ) {
+			res[n][0] = w;
+			res[n][1] = h;
+			n++;
+		}
+	}
+	if ( !n ) {
+		for ( ; n < 3 ; n++ ) {
+			res[n][0] = fallback[n][0];
+			res[n][1] = fallback[n][1];
+		}
+	}
+	return n;
+}
+
 static void SettingsMenu( void ) {
 	int		full, w, d, i;
-	static const int	res[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
+	int		res[MAX_RES][2], count;
 
 	Title( "OPTIONS" );
 	Draw_Text( 40, 119, 13, colDim, "Name", 0 );
@@ -554,11 +589,12 @@ static void SettingsMenu( void ) {
 		trap_Cvar_Set( "cg_killcam", i ? "0" : "1" );
 	}
 	w = (int)trap_Cvar_VariableValue( "r_customwidth" );
-	for ( i = 4 ; i > 0 && res[i][0] > w ; i-- ) {
+	count = Resolutions( res );
+	for ( i = count - 1 ; i > 0 && ( res[i][0] > w || ( res[i][0] == w && res[i][1] > (int)trap_Cvar_VariableValue( "r_customheight" ) ) ) ; i-- ) {
 	}
 	d = Stepper( 40, 298, "Resolution", va( "%ix%i", res[i][0], res[i][1] ) );
 	if ( d ) {
-		i = ( i + d + 5 ) % 5;
+		i = ( i + d + count ) % count;
 		trap_Cvar_Set( "r_mode", "-1" );
 		trap_Cvar_Set( "r_customwidth", va( "%i", res[i][0] ) );
 		trap_Cvar_Set( "r_customheight", va( "%i", res[i][1] ) );

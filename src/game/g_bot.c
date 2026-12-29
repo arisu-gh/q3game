@@ -186,6 +186,21 @@ static float TurnToward( float current, float target, float maxStep ) {
 	return AngleNormalize180( current + d );
 }
 
+// how far away a player can be heard
+static float Noise( gentity_t *o ) {
+	playerState_t	*ps = &o->client->ps;
+	float			speed;
+
+	if ( ps->weaponstate == WEAPON_FIRING && ps->weapon > WP_KNIFE ) {
+		return 900;
+	}
+	speed = sqrt( ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1] );
+	if ( ps->pm_flags & PMF_SPRINTING ) {
+		return 220;
+	}
+	return speed > 120 ? 130 : 36;		// crouched or still is all but silent
+}
+
 static void FindTarget( gentity_t *ent, botState_t *bs, vec3_t eye, int skill ) {
 	int			i, best;
 	float		d, bestD, yaw;
@@ -209,7 +224,8 @@ static void FindTarget( gentity_t *ent, botState_t *bs, vec3_t eye, int skill ) 
 		}
 		vectoangles( dir, angles );
 		yaw = fabs( AngleNormalize180( angles[YAW] - bs->yaw ) );
-		if ( i != bs->target && d > 220 && yaw > 45 + skill * 15 ) {
+		// outside its view a bot only notices what it could hear
+		if ( i != bs->target && yaw > 45 + skill * 15 && d > Noise( o ) ) {
 			continue;
 		}
 		if ( !Visible( eye, o, spot ) ) {

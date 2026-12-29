@@ -654,12 +654,19 @@ class Model:
         open(path(name), 'wb').write(head + frame + body)
 
 # ---- weapons: +x forward, +y left, +z up, origin near the trigger
-def hand(m, at, side, grip_axis='z'):
+def hand(m, at, side, grip_axis='z', slant=0.0):
     """gloved hand wrapped around a grip, with a sleeve running back off screen"""
     x, y, z = at
     s = 1 if side == 'left' else -1          # s: the hand's own side of the gun
-    V = lambda a, b, c: np.array((x + a, y + b, z + c), float)
-    if grip_axis == 'z':          # pistol grip: palm behind, fingers curl round the front
+    V = lambda a, b, c: np.array((x + a + slant * c, y + b, z + c), float)
+    if grip_axis == 'fist':       # hammer grip: the handle runs forward through the fist
+        m.tube('glove', [V(-1.5, s * 0.75, -0.3), V(-0.3, s * 1.05, 0.05), V(1.0, s * 0.95, 0.05)], [0.9, 0.95, 0.75], squash=0.8)
+        for k in range(4):
+            dx = -1.25 + k * 0.72
+            m.tube('glove', [V(dx, s * 0.95, -0.35), V(dx, s * 0.35, -1.05), V(dx, -s * 0.55, -0.9), V(dx, -s * 0.9, 0.0), V(dx, -s * 0.5, 0.75)], [0.42, 0.4, 0.38, 0.36, 0.3], 10)
+        m.tube('glove', [V(-0.9, s * 0.8, 0.7), V(0.1, s * 0.3, 1.0), V(1.2, -s * 0.15, 0.9)], [0.6, 0.48, 0.36], 10)   # thumb
+        wrist = V(-2.3, s * 0.9, -0.9)
+    elif grip_axis == 'z':          # pistol grip: palm behind, fingers curl round the front
         m.tube('glove', [V(-1.3, s * 0.5, -1.1), V(-0.7, s * 0.75, 0.0), V(-0.1, s * 0.7, 0.9)], [1.15, 1.2, 0.9], squash=0.75)
         for k in range(3):
             dz = 0.55 - k * 0.92
@@ -920,10 +927,13 @@ def weapons(src_header):
         mz = allp[allp[:, 0] > tip - 0.3][:, 2].mean()
         view = Model(); fn(view)
         if name in ('pistol', 'magnum'):
-            hand(view, (-0.8, 0, -1.6), 'right')
-            hand(view, (-0.6, 0.7, -2.6), 'left')
+            gx, slant = (-1.0, 0.32) if name == 'pistol' else (-1.9, 0.32)    # where the grip is
+            hand(view, (gx, 0, -1.6), 'right', slant=slant)
+            hand(view, (gx - 0.1, 0.55, -2.55), 'left', slant=slant)
+        elif name == 'knife':
+            hand(view, (-0.5, 0, 0), 'right', 'fist')
         else:
-            hand(view, (-0.4, 0, -2.2) if name != 'knife' else (-0.6, 0, -0.1), 'right')
+            hand(view, (-0.4, 0, -2.2), 'right')
             if support:
                 hand(view, (support[0], 0, support[1]), 'left', 'x')
         view.write('models/v_%s.md3' % name)
