@@ -6,19 +6,28 @@ Quake III engine. Loadouts, aiming down sights, Team Deathmatch, Free For All, G
 Everything is in this repository: engine, game code and game data.
 **No Quake III Arena files are needed.**
 
-Linux only.
+Runs on Linux and Windows (64-bit).
 
 ## Get a ready-made build
 
-Open the **Actions** tab, pick the latest green **build** run, and download
-`hardline-linux`. Unpack it and run `./play-hardline`.
+Open the **Actions** tab, pick the latest green **build** run, and download one:
+
+- `hardline-linux`: unpack it and run `./play-hardline`.
+- `hardline-windows`: unzip it and run `play-hardline.exe`. If Windows reports a
+  missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ Redistributable.
 
 ## Build it yourself
 
-You need a compiler, CMake 3.25+ and the SDL2 headers
+**Linux:** you need a compiler, CMake 3.25+ and the SDL2 headers
 (`sudo apt install build-essential cmake libsdl2-dev`), then:
 
     ./build.sh
+
+**Windows:** you need Visual Studio with the C++ workload and CMake 3.25+
+(SDL2 is included), then:
+
+    cmake -S . -B build -A x64
+    cmake --build build --config Release
 
 The game lands in `build/Release/`. Run `play-hardline` from there.
 

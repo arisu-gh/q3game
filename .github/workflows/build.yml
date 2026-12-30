@@ -1,7 +1,7 @@
 name: build
 on: [push, workflow_dispatch]
 jobs:
-  build:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +16,22 @@ jobs:
         with:
           name: hardline-linux
           path: hardline-linux.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      # the QVM compiler and game configs expect LF line endings
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      # SDL2 ships in the repository for Windows
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hardline-windows
+          if-no-files-found: error
+          path: |
+            build/Release/
+            !build/Release/**/*.lib
+            !build/Release/**/*.exp
+            !build/Release/**/*.pdb
