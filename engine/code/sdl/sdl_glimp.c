@@ -529,7 +529,11 @@ static int GLimp_SetMode(int mode, qboolean fullscreen, qboolean noborder, qbool
 		depthBits = r_depthbits->value;
 
 	stencilBits = r_stencilbits->value;
-	samples = r_ext_multisample->value;
+	// HARDLINE: the OpenGL2 renderer draws into its own buffers and copies the
+	// result to the window. That copy fails into a multisampled window on many
+	// drivers (black screen), so only the fixed function renderer asks for one.
+	// r_ext_framebuffer_multisample still gives OpenGL2 anti-aliasing.
+	samples = fixedFunction ? r_ext_multisample->value : 0;
 
 	numContexts = 0;
 
