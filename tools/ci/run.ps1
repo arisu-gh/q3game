@@ -35,4 +35,5 @@ function Run($name, $cfg, $seconds) {
 }
 
 Run "menu" "wait 60`nscreenshotJPEG menu`nwait 10`nquit" 120
-Run "match" "devmap depot`nwait 100`nteam free`nwait 100`nscreenshotJPEG match`nwait 10`nquit" 180
+Run "match" "devmap depot`nwait 100`nteam free`nwait 300`nscreenshotJPEG match`nwait 10`nquit" 240
+Run "bots" "set hl_bots 6`nmap outpost`nwait 100`nteam free`nwait 600`nscreenshotJPEG bots`nwait 10`nquit" 300

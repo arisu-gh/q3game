@@ -524,6 +524,13 @@ int EmitCallDoSyscall(vm_t *vm)
 	EmitRexString(0x48, "89 E5");		// mov ebp, esp
 	EmitRexString(0x48, "83 E4 F0");	// and esp, 0xFFFFFFF0
 			
+#ifdef _WIN64
+	// HARDLINE: the Windows x64 ABI lets the callee use 32 bytes above its return
+	// address. Without them DoSyscall overwrites the registers saved above and the
+	// game crashes on its first system call.
+	EmitRexString(0x48, "83 EC 20");	// sub rsp, 32
+#endif
+
 	// call the syscall wrapper function DoSyscall()
 
 	EmitString("FF D2");			// call edx
