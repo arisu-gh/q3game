@@ -60,6 +60,25 @@ skip it, or turn it off in Options.
 XP and prestige are saved in your own game config (`hl_xp`, `hl_prestige`), and
 servers trust what the client reports, so treat ranks as cosmetic.
 
+## Attachments, camos and killstreaks
+
+Each gun has its own challenges, listed in the **Challenges** menu. Kills with it
+unlock attachments (red dot, silencer, grip, extended mags, ACOG, grenade
+launcher, depending on the gun) and headshots unlock camos, from Woodland up to
+Gold. Equip one attachment and one camo per gun in **Create a Class**. Attachments
+and camos are off in Gun Game.
+
+| Kills in one life | Killstreak | Key |
+|---|---|---|
+| 5 | Air strike | 4 |
+| 7 | Attack helicopter | 5 |
+| 11 | AC-130, which you gun yourself (1 / 2 / 3 picks the cannon) | 6 |
+| 25 | MOAB, which kills every enemy without ending the match | 7 |
+
+Earned streaks stack and are kept until you use them. Their kills count towards
+your streak, which starts over after 25. The grenade launcher fires with B or
+the middle mouse button.
+
 ## Multiplayer
 
 Choose **Start Game** to host (bots fill the empty slots) or **Join Server** to connect to an address.

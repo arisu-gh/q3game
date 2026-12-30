@@ -14,6 +14,25 @@ void G_GiveXP( gentity_t *ent, int amount, const char *reason ) {
 	trap_SendServerCommand( ent - g_entities, va( "xp %i \"%s\"", amount, reason ) );
 }
 
+qboolean G_IsStreakMod( int mod ) {
+	return mod == MOD_BFG_SPLASH || mod == MOD_ROCKET_SPLASH || mod == MOD_PLASMA_SPLASH || mod == MOD_NAIL;
+}
+
+// which gun's challenges a kill counts towards
+static int ModWeapon( int mod ) {
+	switch ( mod ) {
+	case MOD_MACHINEGUN:
+	case MOD_CHAINGUN: return WP_AR;
+	case MOD_PLASMA: return WP_SMG;
+	case MOD_SHOTGUN: return WP_SHOTGUN;
+	case MOD_RAILGUN: return WP_SNIPER;
+	case MOD_BFG: return WP_LMG;
+	case MOD_LIGHTNING: return WP_PISTOL;
+	case MOD_ROCKET: return WP_MAGNUM;
+	default: return WP_NONE;
+	}
+}
+
 static void KillXP( gentity_t *self, gentity_t *attacker, int mod ) {
 	int			amount;
 	const char	*reason;
@@ -31,6 +50,11 @@ static void KillXP( gentity_t *self, gentity_t *attacker, int mod ) {
 		reason = "Headshot";
 	}
 	G_GiveXP( attacker, amount, reason );
+
+	if ( !attacker->client->isBot && ModWeapon( mod ) != WP_NONE ) {
+		trap_SendServerCommand( attacker - g_entities, va( "wk %i %i", ModWeapon( mod ),
+			self->client->headshot && mod != MOD_CHAINGUN ) );
+	}
 }
 
 static void ChangeLevel( gentity_t *ent, int delta ) {
@@ -73,7 +97,7 @@ static void GunGameKill( gentity_t *self, gentity_t *attacker, int mod ) {
 
 static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	gentity_t	*ev, *body;
-	int			killer, points;
+	int			killer, points, limit, *score;
 
 	killer = ( attacker && attacker->client ) ? attacker - g_entities : ENTITYNUM_WORLD;
 
@@ -103,14 +127,30 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 		GunGameKill( self, attacker, mod );
 		self->client->deaths++;
 	} else if ( !level.intermission ) {
-		attacker->client->ps.persistant[PERS_SCORE] += points;
+		score = &attacker->client->ps.persistant[PERS_SCORE];
+		limit = g_fraglimit.integer;
 		if ( g_gametype.integer == GT_TEAM ) {
-			level.teamScores[attacker->client->team] += points;
+			score = &level.teamScores[attacker->client->team];
+		}
+		// the MOAB never ends the match by itself: it stops one kill short
+		if ( mod != MOD_NAIL || limit <= 0 || *score + points < limit ) {
+			attacker->client->ps.persistant[PERS_SCORE] += points;
+			if ( g_gametype.integer == GT_TEAM ) {
+				level.teamScores[attacker->client->team] += points;
+			}
 		}
 		self->client->deaths++;
 	}
+	G_EndGunship( self );
+	self->client->streak = 0;
+	// streak kills count towards the streak too
+	if ( !level.intermission && attacker != self && !G_OnSameTeam( self, attacker ) ) {
+		G_StreakKill( attacker );
+	}
+	G_SendStreaks( self, -1 );
 	self->client->ps.persistant[PERS_KILLED]++;
-	self->client->lastKiller = attacker == self ? -1 : killer;
+	// there is no kill cam for air support, so no reason to wait
+	self->client->lastKiller = attacker == self || G_IsStreakMod( mod ) ? -1 : killer;
 	self->client->ps.persistant[PERS_ATTACKER] = killer;
 
 	// leave a body behind that stays after the player respawns
@@ -160,10 +200,17 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
 	if ( attacker && attacker != targ && G_OnSameTeam( targ, attacker ) && !g_friendlyFire.integer ) {
 		return;
 	}
+	// your own air support never hurts you, and only a MOAB reaches the gunner
+	if ( attacker == targ && G_IsStreakMod( mod ) ) {
+		return;
+	}
+	if ( cl->gunshipEnd && mod != MOD_NAIL && mod != MOD_SUICIDE ) {
+		return;
+	}
 	if ( attacker == targ && mod == MOD_GRENADE_SPLASH ) {
 		damage /= 2;
 	}
-	if ( cl->ps.stats[STAT_PERK] == PERK_VEST && mod != MOD_FALLING && mod != MOD_SUICIDE ) {
+	if ( cl->ps.stats[STAT_PERK] == PERK_VEST && mod != MOD_FALLING && mod != MOD_SUICIDE && mod != MOD_NAIL ) {
 		damage = damage * 4 / 5;
 	}
 	if ( damage < 1 ) {
@@ -340,10 +387,14 @@ static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t ri
 	const weaponDef_t	*w;
 	trace_t				tr;
 	vec3_t				end, dir, normal;
-	float				r, a, dist, damage, scale, head;
+	float				r, a, dist, damage, scale, head, nearRange;
 	gentity_t			*hit, *ev;
 
 	w = &bg_weapons[weapon];
+	nearRange = w->nearRange;
+	if ( BG_Attachment( &ent->client->ps, weapon ) == ATT_SILENCER ) {
+		nearRange *= 0.7f;
+	}
 
 	r = tan( DEG2RAD( spread ) ) * random();
 	a = random() * M_PI * 2;
@@ -369,8 +420,8 @@ static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t ri
 		scale = 1.0f;
 		if ( dist > w->farRange ) {
 			scale = w->farScale;
-		} else if ( dist > w->nearRange ) {
-			scale = 1.0f - ( 1.0f - w->farScale ) * ( dist - w->nearRange ) / ( w->farRange - w->nearRange );
+		} else if ( dist > nearRange ) {
+			scale = 1.0f - ( 1.0f - w->farScale ) * ( dist - nearRange ) / ( w->farRange - nearRange );
 		}
 		// head is the top of the hull; works standing and crouched
 		head = hit->r.currentOrigin[2] + hit->r.maxs[2] - 11;
@@ -449,19 +500,55 @@ void FireMelee( gentity_t *ent ) {
 	G_Restore();
 }
 
-static void G_Explode( gentity_t *ent ) {
-	vec3_t		origin, up;
+// a blast everyone can see and hear
+void G_Explosion( vec3_t origin, gentity_t *attacker, int damage, int radius, int mod ) {
+	vec3_t		up;
 	gentity_t	*ev;
 
-	VectorCopy( ent->r.currentOrigin, origin );
-	origin[2] += 4;
 	VectorSet( up, 0, 0, 1 );
 	ev = G_TempEntity( origin, EV_MISSILE_MISS );
 	ev->s.eventParm = DirToByte( up );
 	ev->s.weapon = WP_GRENADE;
+	ev->s.generic1 = radius;
 	ev->r.svFlags |= SVF_BROADCAST;
-	G_RadiusDamage( origin, ent->parent, bg_weapons[WP_GRENADE].damage, 260, MOD_GRENADE_SPLASH );
+	G_RadiusDamage( origin, attacker, damage, radius, mod );
+}
+
+static void G_Explode( gentity_t *ent ) {
+	vec3_t		origin;
+
+	VectorCopy( ent->r.currentOrigin, origin );
+	origin[2] += 4;
+	if ( !Q_stricmp( ent->classname, "40mm" ) ) {
+		G_Explosion( origin, ent->parent, 125, 220, MOD_CHAINGUN );
+	} else {
+		G_Explosion( origin, ent->parent, bg_weapons[WP_GRENADE].damage, 260, MOD_GRENADE_SPLASH );
+	}
 	G_FreeEntity( ent );
+}
+
+void FireLauncher( gentity_t *ent ) {
+	gentity_t	*g;
+	vec3_t		muzzle, forward, right, up;
+
+	EyeAxis( ent, muzzle, forward, right, up );
+	g = G_Spawn();
+	Q_strncpyz( g->classname, "40mm", 24 );
+	g->s.eType = ET_MISSILE;
+	g->s.weapon = WP_GRENADE;
+	g->parent = ent;
+	g->r.ownerNum = ent - g_entities;
+	VectorSet( g->r.mins, -2, -2, -2 );
+	VectorSet( g->r.maxs, 2, 2, 2 );
+	g->explodeTime = level.time + 5000;
+	g->s.pos.trType = TR_GRAVITY;
+	g->s.pos.trTime = level.time - 25;
+	VectorCopy( muzzle, g->s.pos.trBase );
+	VectorCopy( muzzle, g->r.currentOrigin );
+	VectorScale( forward, 1700, g->s.pos.trDelta );
+	g->s.pos.trDelta[2] += 60;
+	SnapVector( g->s.pos.trDelta );
+	trap_LinkEntity( g );
 }
 
 void ThrowGrenade( gentity_t *ent ) {
@@ -522,6 +609,12 @@ void G_RunMissile( gentity_t *ent ) {
 	trap_LinkEntity( ent );
 
 	if ( tr.fraction == 1.0f ) {
+		return;
+	}
+	// launcher rounds go off where they land
+	if ( !Q_stricmp( ent->classname, "40mm" ) ) {
+		VectorAdd( ent->r.currentOrigin, tr.plane.normal, ent->r.currentOrigin );
+		G_Explode( ent );
 		return;
 	}
 	// bounce

@@ -10,7 +10,7 @@
 #define KC_AFTER	800		// and after it
 
 typedef struct {
-	int		num, weapon, solid, ads, fired;
+	int		num, weapon, solid, ads, fired, att, camo;
 	vec3_t	origin, angles;
 } kcPlayer_t;
 
@@ -34,7 +34,7 @@ void CG_KillcamReset( void ) {
 	cg.kcState = KC_OFF;
 }
 
-static void Add( kcFrame_t *f, int num, const vec3_t origin, const vec3_t angles, int weapon, int solid, int aim, int fired ) {
+static void Add( kcFrame_t *f, int num, const vec3_t origin, const vec3_t angles, int weapon, int solid, int aim, int fired, int att, int camo ) {
 	kcPlayer_t	*p;
 
 	if ( f->count >= KC_PLAYERS ) {
@@ -48,6 +48,8 @@ static void Add( kcFrame_t *f, int num, const vec3_t origin, const vec3_t angles
 	p->solid = solid;
 	p->ads = aim;
 	p->fired = fired;
+	p->att = att;
+	p->camo = camo;
 }
 
 void CG_KillcamRecord( void ) {
@@ -79,7 +81,8 @@ void CG_KillcamRecord( void ) {
 	if ( ps->stats[STAT_HEALTH] > 0 && ps->persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
 		Add( f, ps->clientNum, ps->origin, ps->viewangles, ps->weapon,
 			( ( ps->pm_flags & PMF_DUCKED ) ? 16 + 32 : 32 + 32 ) << 16,
-			ps->stats[STAT_ADS] > 500, cg.muzzleTime > lastSelfMuzzle );
+			ps->stats[STAT_ADS] > 500, cg.muzzleTime > lastSelfMuzzle,
+			BG_Attachment( ps, ps->weapon ), BG_Camo( ps, ps->weapon ) );
 		lastSelfMuzzle = cg.muzzleTime;
 	}
 	for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
@@ -89,7 +92,7 @@ void CG_KillcamRecord( void ) {
 			continue;
 		}
 		Add( f, es->clientNum, cent->lerpOrigin, cent->lerpAngles, es->weapon, es->solid, es->generic1,
-			cent->muzzleTime > last );
+			cent->muzzleTime > last, es->modelindex, es->modelindex2 );
 	}
 }
 
@@ -200,6 +203,8 @@ static void Ghost( const kcPlayer_t *p, int deadSince ) {
 	cent->currentState.number = p->num;
 	cent->currentState.clientNum = p->num;
 	cent->currentState.weapon = p->weapon;
+	cent->currentState.modelindex = p->att;
+	cent->currentState.modelindex2 = p->camo;
 	cent->currentState.solid = p->solid;
 	cent->currentState.eFlags = deadSince ? EF_DEAD : 0;
 	cent->currentState.time = deadSince;
@@ -215,6 +220,7 @@ static void Shots( int from, int to, int killer ) {
 	kcPlayer_t	*p;
 	vec3_t		forward, up, start, end, zero;
 	trace_t		tr;
+	sfxHandle_t	sfx;
 
 	VectorClear( zero );
 	for ( i = 0 ; i < numFrames ; i++ ) {
@@ -227,12 +233,18 @@ static void Shots( int from, int to, int killer ) {
 			if ( !p->fired || p->weapon <= 0 || p->weapon >= WP_GRENADE ) {
 				continue;
 			}
-			ghosts[p->num].muzzleTime = cg.time;
+			sfx = p->att == ATT_SILENCER ? media.silenced[p->weapon] : media.fire_s[p->weapon];
+			if ( p->att != ATT_SILENCER ) {
+				ghosts[p->num].muzzleTime = cg.time;
+			}
 			if ( p->num == killer ) {
-				cg.kcMuzzle = cg.time;
-				trap_S_StartLocalSound( media.fire_s[p->weapon], CHAN_WEAPON );
+				if ( p->att != ATT_SILENCER ) {
+					cg.kcMuzzle = cg.time;
+				}
+				cg.kcShot = cg.time;
+				trap_S_StartLocalSound( sfx, CHAN_WEAPON );
 			} else {
-				trap_S_StartSound( p->origin, ENTITYNUM_WORLD, CHAN_WEAPON, media.fire_s[p->weapon] );
+				trap_S_StartSound( p->origin, ENTITYNUM_WORLD, CHAN_WEAPON, sfx );
 			}
 			if ( p->weapon == WP_KNIFE ) {
 				continue;
@@ -249,10 +261,11 @@ static void Shots( int from, int to, int killer ) {
 	}
 }
 
-static void KillerWeapon( int w ) {
+static void KillerWeapon( int w, int att, int camo ) {
 	const weaponData_t	*wd;
 	refEntity_t			gun, flash;
-	float				a, x, y, z, kick;
+	float				a, x, y, z, kick, eye;
+	const float			*sight;
 	int					i;
 
 	if ( w <= 0 || w >= WP_GRENADE || ( w == WP_SNIPER && ads > 0.9f ) ) {
@@ -260,10 +273,12 @@ static void KillerWeapon( int w ) {
 	}
 	wd = &weaponData[w];
 	a = ads * ads * ( 3 - 2 * ads );
-	kick = cg.time - cg.kcMuzzle < 120 ? ( 120 - ( cg.time - cg.kcMuzzle ) ) / 120.0f : 0;
-	x = wd->hip[0] * ( 1 - a ) + ( wd->eye - wd->sight[0] ) * a - kick;
+	kick = cg.time - cg.kcShot < 120 ? ( 120 - ( cg.time - cg.kcShot ) ) / 120.0f : 0;
+	sight = att == ATT_REDDOT ? wd->dot : att == ATT_ACOG ? wd->acog : wd->sight;
+	eye = att == ATT_ACOG ? wd->eye - 3 : wd->eye;
+	x = wd->hip[0] * ( 1 - a ) + ( eye - sight[0] ) * a - kick;
 	y = wd->hip[1] * ( 1 - a );
-	z = wd->hip[2] * ( 1 - a ) - wd->sight[1] * a;
+	z = wd->hip[2] * ( 1 - a ) - sight[1] * a;
 
 	memset( &gun, 0, sizeof( gun ) );
 	for ( i = 0 ; i < 3 ; i++ ) {
@@ -274,7 +289,7 @@ static void KillerWeapon( int w ) {
 	gun.hModel = media.vweap[w];
 	gun.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT | RF_LIGHTING_ORIGIN;
 	VectorCopy( cg.refdef.vieworg, gun.lightingOrigin );
-	trap_R_AddRefEntityToScene( &gun );
+	CG_AddGun( &gun, w, att, camo, 1 );
 
 	if ( cg.time - cg.kcMuzzle < 45 && w != WP_KNIFE ) {
 		memset( &flash, 0, sizeof( flash ) );
@@ -320,6 +335,7 @@ void CG_DrawKillcam( void ) {
 	ads += ( ( killer.ads ? 1.0f : 0.0f ) - ads ) * step;
 	cg.kcAds = ads;
 	cg.kcWeapon = w = killer.weapon;
+	cg.kcAtt = killer.att;
 
 	base = cg_fov.value < 60 ? 60 : cg_fov.value > 110 ? 110 : cg_fov.value;
 	fov = base;
@@ -346,7 +362,7 @@ void CG_DrawKillcam( void ) {
 			Ghost( &p, 0 );
 		}
 	}
-	KillerWeapon( w );
+	KillerWeapon( w, killer.att, killer.camo );
 	CG_AddEffects();
 	trap_S_Respatialize( self, cg.refdef.vieworg, cg.refdef.viewaxis, qfalse );
 	trap_R_RenderScene( &cg.refdef );

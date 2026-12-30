@@ -187,6 +187,7 @@ static void G_InitGame( int levelTime, int randomSeed, int restart ) {
 	trap_LocateGameData( g_entities, level.numEntities, sizeof( gentity_t ), &g_clients[0].ps, sizeof( g_clients[0] ) );
 
 	G_ParseEntities();
+	G_InitStreaks();
 	G_Printf( "HARDLINE: %i spawns, %i nav nodes\n", level.numSpawns, level.numNodes );
 
 	trap_SetConfigstring( CS_SCORES1, "0" );
@@ -338,6 +339,7 @@ static void G_EndMatch( const char *reason ) {
 	}
 
 	level.intermission = level.time;
+	G_ClearStreakObjects();
 	trap_SetConfigstring( CS_INTERMISSION, reason );
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_clients[i].connected == 2 ) {
@@ -364,6 +366,7 @@ static void G_NewMatch( void ) {
 		g_clients[i].ps.persistant[PERS_SCORE] = 0;
 		g_clients[i].ps.persistant[PERS_GG_KILLS] = 0;
 		g_clients[i].deaths = 0;
+		g_clients[i].streak = 0;
 		if ( g_clients[i].team != TEAM_SPECTATOR ) {
 			ClientSpawn( &g_entities[i] );
 		}
@@ -456,6 +459,8 @@ static void G_RunFrame( int levelTime ) {
 			ent->think( ent );
 		}
 	}
+
+	G_StreakFrame();
 
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_entities[i].inuse && g_clients[i].connected == 2 ) {

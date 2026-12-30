@@ -153,6 +153,8 @@ void BG_PlayerStateToEntityState( playerState_t *ps, entityState_t *s, qboolean 
 	}
 
 	s->weapon = ps->weapon;
+	s->modelindex = BG_Attachment( ps, ps->weapon );
+	s->modelindex2 = BG_Camo( ps, ps->weapon );
 	s->groundEntityNum = ps->groundEntityNum;
 
 	s->powerups = 0;

@@ -34,12 +34,11 @@ const char *bg_classNames[NUM_CLASSES] = { "Assault", "Run and Gun", "Breacher",
 // "primary secondary perk" as indexes into the tables above
 const char *bg_classDefaults[NUM_CLASSES] = { "0 0 2", "1 0 0", "2 1 0", "3 1 3", "4 0 1" };
 
-void BG_ParseLoadout( const char *s, int *primary, int *secondary, int *perk ) {
-	int		v[3];
-	int		i;
+void BG_ParseLoadout( const char *s, loadout_t *l ) {
+	int		v[7];
+	int		i, w;
 
-	v[0] = v[1] = v[2] = 0;
-	for ( i = 0 ; i < 3 && *s ; i++ ) {
+	for ( i = 0 ; i < 7 ; i++ ) {
 		while ( *s == ' ' ) {
 			s++;
 		}
@@ -48,9 +47,14 @@ void BG_ParseLoadout( const char *s, int *primary, int *secondary, int *perk ) {
 			s++;
 		}
 	}
-	*primary = ( v[0] >= 0 && v[0] < NUM_PRIMARIES ) ? v[0] : 0;
-	*secondary = ( v[1] >= 0 && v[1] < NUM_SECONDARIES ) ? v[1] : 0;
-	*perk = ( v[2] >= 0 && v[2] < NUM_PERKS ) ? v[2] : 0;
+	l->primary = ( v[0] >= 0 && v[0] < NUM_PRIMARIES ) ? v[0] : 0;
+	l->secondary = ( v[1] >= 0 && v[1] < NUM_SECONDARIES ) ? v[1] : 0;
+	l->perk = ( v[2] >= 0 && v[2] < NUM_PERKS ) ? v[2] : 0;
+	for ( i = 0 ; i < 2 ; i++ ) {
+		w = i ? bg_secondaries[l->secondary] : bg_primaries[l->primary];
+		l->att[i] = BG_AttachKills( w, v[3 + i] ) >= 0 ? v[3 + i] : ATT_NONE;
+		l->camo[i] = ( v[5 + i] >= 0 && v[5 + i] < NUM_CAMOS ) ? v[5 + i] : 0;
+	}
 }
 
 // cone half angle in degrees, identical on server and client
@@ -61,6 +65,10 @@ float BG_Spread( const playerState_t *ps ) {
 	w = &bg_weapons[ps->weapon];
 	ads = ps->stats[STAT_ADS] * 0.001f;
 	spread = w->hipSpread + ( w->adsSpread - w->hipSpread ) * ads;
+
+	if ( BG_Attachment( ps, ps->weapon ) == ATT_GRIP ) {
+		spread *= 1.0f - 0.25f * ( 1.0f - ads );
+	}
 
 	speed = sqrt( ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1] );
 	spread *= 1.0f + ( speed / BASE_SPEED ) * ( 0.6f - 0.4f * ads );

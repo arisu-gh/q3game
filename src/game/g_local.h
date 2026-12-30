@@ -61,6 +61,14 @@ struct gclient_s {
 	int			historyHead;
 
 	botState_t	bot;
+
+	int			streak;				// kills since the last death
+	int			held[NUM_STREAKS];	// earned and not yet used, kept until spent
+	int			botStreakTime;
+
+	int			gunshipEnd;			// level.time the AC-130 run finishes, 0 if not gunning
+	int			gunshipNext;		// next shot allowed
+	vec3_t		gunshipReturn;		// view to restore afterwards
 };
 
 struct gentity_s {
@@ -97,6 +105,11 @@ typedef struct {
 	vec3_t		nodeOrigin[MAX_NODES];
 	int			nodeLinks[MAX_NODES][MAX_LINKS];
 	int			nodeNumLinks[MAX_NODES];
+	vec3_t		mapCenter;			// where aircraft circle
+	float		mapRadius;
+	float		airHeight;
+	int			moabTime;			// detonation, 0 if none is falling
+	int			moabOwner;
 } level_locals_t;
 
 extern level_locals_t	level;
@@ -136,10 +149,23 @@ void		G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3
 void		G_RadiusDamage( vec3_t origin, gentity_t *attacker, float damage, float radius, int mod );
 void		FireWeapon( gentity_t *ent );
 void		FireMelee( gentity_t *ent );
+void		FireLauncher( gentity_t *ent );
+void		G_Explosion( vec3_t origin, gentity_t *attacker, int damage, int radius, int mod );
 void		ThrowGrenade( gentity_t *ent );
 void		G_RunMissile( gentity_t *ent );
+qboolean	G_IsStreakMod( int mod );
 void		G_StoreHistory( gentity_t *ent );
 qboolean	G_OnSameTeam( gentity_t *a, gentity_t *b );
+
+// g_streaks.c
+void		G_StreakKill( gentity_t *attacker );
+void		G_SendStreaks( gentity_t *ent, int earned );
+void		G_LoadStreaks( gentity_t *ent );
+void		G_UseStreak( gentity_t *ent, int streak );
+void		G_StreakFrame( void );
+void		G_EndGunship( gentity_t *ent );
+void		G_ClearStreakObjects( void );
+void		G_InitStreaks( void );
 
 // g_bot.c
 void		G_CheckBots( void );

@@ -192,7 +192,7 @@ static float Noise( gentity_t *o ) {
 	float			speed;
 
 	if ( ps->weaponstate == WEAPON_FIRING && ps->weapon > WP_KNIFE ) {
-		return 900;
+		return BG_Attachment( ps, ps->weapon ) == ATT_SILENCER ? 240 : 900;
 	}
 	speed = sqrt( ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1] );
 	if ( ps->pm_flags & PMF_SPRINTING ) {
@@ -211,7 +211,7 @@ static void FindTarget( gentity_t *ent, botState_t *bs, vec3_t eye, int skill ) 
 	bestD = 1e9;
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		o = &g_entities[i];
-		if ( o == ent || !o->inuse || o->health <= 0 || o->client->team == TEAM_SPECTATOR || G_OnSameTeam( ent, o ) ) {
+		if ( o == ent || !o->inuse || o->health <= 0 || o->client->team == TEAM_SPECTATOR || o->client->gunshipEnd || G_OnSameTeam( ent, o ) ) {
 			continue;
 		}
 		VectorSubtract( o->client->ps.origin, eye, dir );

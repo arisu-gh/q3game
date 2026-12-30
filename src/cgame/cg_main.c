@@ -6,6 +6,7 @@ cgs_t		cgs;
 centity_t	cg_entities[MAX_GENTITIES];
 media_t		media;
 vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D, cg_killcam, cg_xp, cg_prestige;
+vmCvar_t	cg_progress[LAST_GUN - FIRST_GUN + 1], cg_streaks;
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
 static qboolean CG_ConsoleCommand( void );
@@ -127,6 +128,37 @@ static void CG_RegisterMedia( void ) {
 		media.wweap[i] = trap_R_RegisterModel( va( "models/w_%s.md3", files[i] ) );
 		media.fire_s[i] = trap_S_RegisterSound( va( "sound/fire_%s.wav", files[i] ), qfalse );
 	}
+	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
+		static const char	*keys[NUM_ATTACHMENTS] = { "irons", "dot", "sil", "grip", "ext", "acog", "gl" };
+		int					a;
+
+		for ( a = 0 ; a < NUM_ATTACHMENTS ; a++ ) {
+			// not every gun has every part
+			if ( ( !a && i != WP_SNIPER ) || ( a && BG_AttachKills( i, a ) >= 0 ) ) {
+				media.att[i][a] = trap_R_RegisterModel( va( "models/a_%s_%s.md3", files[i], keys[a] ) );
+			}
+		}
+		for ( a = 1 ; a < NUM_CAMOS ; a++ ) {
+			media.skin[i][a][0] = trap_R_RegisterSkin( va( "models/skins/%s_%s_w.skin", files[i], bg_camoFiles[a] ) );
+			media.skin[i][a][1] = trap_R_RegisterSkin( va( "models/skins/%s_%s_v.skin", files[i], bg_camoFiles[a] ) );
+		}
+		if ( BG_AttachKills( i, ATT_SILENCER ) >= 0 ) {
+			media.silenced[i] = trap_S_RegisterSound( va( "sound/fire_%s_sil.wav", files[i] ), qfalse );
+		}
+	}
+	media.jet = trap_R_RegisterModel( "models/jet.md3" );
+	media.heli = trap_R_RegisterModel( "models/heli.md3" );
+	media.rotor = trap_R_RegisterModel( "models/rotor.md3" );
+	media.thermal = trap_R_RegisterShader( "thermal" );
+	media.thunk = trap_S_RegisterSound( "sound/thunk.wav", qfalse );
+	media.heliLoop = trap_S_RegisterSound( "sound/heli.wav", qfalse );
+	media.jetPass = trap_S_RegisterSound( "sound/jet.wav", qfalse );
+	media.siren = trap_S_RegisterSound( "sound/moab.wav", qfalse );
+	media.nuke = trap_S_RegisterSound( "sound/moabhit.wav", qfalse );
+	for ( i = 0 ; i < NUM_SHIP_GUNS ; i++ ) {
+		media.ship[i] = trap_S_RegisterSound( va( "sound/ship%i.wav", i ), qfalse );
+	}
+
 	media.head = trap_R_RegisterModel( "models/p_head.md3" );
 	media.torsoCloth = trap_R_RegisterModel( "models/p_torso.md3" );
 	media.torsoGear = trap_R_RegisterModel( "models/p_vest.md3" );
@@ -202,6 +234,11 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	trap_Cvar_Register( &cg_xp, "hl_xp", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_prestige, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_draw2D, "cg_draw2D", "1", 0 );
+	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {		// kills and headshots per gun
+		trap_Cvar_Register( &cg_progress[i - FIRST_GUN], va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
+	}
+	// unused killstreaks are yours until you call them in
+	trap_Cvar_Register( &cg_streaks, "hl_streaks", "0 0 0 0", CVAR_USERINFO | CVAR_ARCHIVE );
 
 	trap_GetGlconfig( &cgs.glconfig );
 	trap_GetGameState( &cgs.gameState );
@@ -217,6 +254,7 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	for ( i = 0 ; commands[i] ; i++ ) {
 		trap_AddCommand( commands[i] );
 	}
+	trap_AddCommand( "streak" );
 	trap_AddCommand( "score" );
 	trap_AddCommand( "team" );
 	trap_AddCommand( "kill" );
@@ -261,6 +299,12 @@ static qboolean CG_ConsoleCommand( void ) {
 	if ( !Q_stricmp( cmd, "weapon" ) ) {
 		trap_Argv( 1, arg, sizeof( arg ) );
 		n = atoi( arg );
+		if ( CG_Gunship() ) {		// 1 2 3 pick the cannon
+			if ( n >= 1 && n <= NUM_SHIP_GUNS ) {
+				cg.acGun = n - 1;
+			}
+			return qtrue;
+		}
 		if ( n == 1 ) {
 			CG_SelectWeapon( cg.predicted.stats[STAT_PRIMARY] );
 		} else if ( n == 2 ) {
@@ -271,6 +315,10 @@ static qboolean CG_ConsoleCommand( void ) {
 		return qtrue;
 	}
 	if ( !Q_stricmp( cmd, "weapnext" ) || !Q_stricmp( cmd, "weapprev" ) ) {
+		if ( CG_Gunship() ) {
+			cg.acGun = ( cg.acGun + ( !Q_stricmp( cmd, "weapnext" ) ? 1 : NUM_SHIP_GUNS - 1 ) ) % NUM_SHIP_GUNS;
+			return qtrue;
+		}
 		CG_CycleWeapon();
 		return qtrue;
 	}
@@ -320,6 +368,38 @@ static void AwardXP( int amount, const char *reason ) {
 	Q_strncpyz( cg.xpReason, reason, sizeof( cg.xpReason ) );
 }
 
+// a kill towards a gun's challenges
+static void WeaponKill( int w, int headshot ) {
+	int		kills, heads, a, c;
+
+	if ( w < FIRST_GUN || w > LAST_GUN ) {
+		return;
+	}
+	trap_Cvar_Update( &cg_progress[w - FIRST_GUN] );
+	BG_ParseProgress( cg_progress[w - FIRST_GUN].string, &kills, &heads );
+	kills++;
+	heads += headshot ? 1 : 0;
+	trap_Cvar_Set( va( "hl_w%i", w ), va( "%i %i", kills, heads ) );
+	trap_Cvar_Update( &cg_progress[w - FIRST_GUN] );
+
+	for ( a = 1 ; a < NUM_ATTACHMENTS ; a++ ) {
+		if ( BG_AttachKills( w, a ) == kills ) {
+			cg.unlockTime = cg.time;
+			Com_sprintf( cg.unlockTitle, sizeof( cg.unlockTitle ), "%s UNLOCKED", bg_attNames[a] );
+			Com_sprintf( cg.unlockText, sizeof( cg.unlockText ), "%s  -  %i kills", bg_weapons[w].name, kills );
+			AwardXP( CHALLENGE_XP, "Challenge Complete" );
+		}
+	}
+	for ( c = 1 ; c < NUM_CAMOS ; c++ ) {
+		if ( headshot && bg_camoHeads[c] == heads ) {
+			cg.unlockTime = cg.time;
+			Com_sprintf( cg.unlockTitle, sizeof( cg.unlockTitle ), "%s CAMO UNLOCKED", bg_camoNames[c] );
+			Com_sprintf( cg.unlockText, sizeof( cg.unlockText ), "%s  -  %i headshots", bg_weapons[w].name, heads );
+			AwardXP( CHALLENGE_XP, "Challenge Complete" );
+		}
+	}
+}
+
 static void CG_ServerCommand( void ) {
 	const char	*cmd;
 	int			i, n, c;
@@ -339,6 +419,35 @@ static void CG_ServerCommand( void ) {
 		c = atoi( CG_Arg( 1 ) );
 		if ( c > 0 && c <= 1000 ) {		// a server cannot hand out a career in one go
 			AwardXP( c, CG_Arg( 2 ) );
+		}
+	} else if ( !strcmp( cmd, "wk" ) ) {
+		n = atoi( CG_Arg( 1 ) );
+		WeaponKill( n, atoi( CG_Arg( 2 ) ) );
+	} else if ( !strcmp( cmd, "ks" ) ) {
+		for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
+			cg.held[i] = atoi( CG_Arg( 1 + i ) );
+		}
+		trap_Cvar_Set( "hl_streaks", va( "%i %i %i %i", cg.held[0], cg.held[1], cg.held[2], cg.held[3] ) );
+		n = atoi( CG_Arg( 5 ) );
+		if ( n >= 0 && n < NUM_STREAKS ) {
+			cg.earned = n;
+			cg.earnedTime = cg.time;
+			trap_S_StartLocalSound( media.kill, CHAN_ANNOUNCER );
+		}
+		cg.streak = atoi( CG_Arg( 6 ) );
+	} else if ( !strcmp( cmd, "air" ) ) {
+		Q_strncpyz( cg.centerText, CG_Arg( 1 ), sizeof( cg.centerText ) );
+		cg.centerTime = cg.time;
+	} else if ( !strcmp( cmd, "moab" ) ) {
+		cg.moabAt = atoi( CG_Arg( 1 ) );
+		trap_S_StartLocalSound( media.siren, CHAN_ANNOUNCER );
+	} else if ( !strcmp( cmd, "acfire" ) ) {
+		n = atoi( CG_Arg( 1 ) );
+		if ( n >= 0 && n < NUM_SHIP_GUNS ) {
+			trap_S_StartLocalSound( media.ship[n], CHAN_WEAPON );
+			cg.acCooldown = atoi( CG_Arg( 2 ) );
+			cg.acReady = cg.time + cg.acCooldown;
+			cg.shake += n == GUN_105 ? 1.6f : n == GUN_40 ? 0.6f : 0.12f;
 		}
 	} else if ( !strcmp( cmd, "print" ) ) {
 		CG_Printf( "%s", CG_Arg( 1 ) );
@@ -643,6 +752,7 @@ static void CG_Frame( int serverTime ) {
 		cg.weaponSelect = cg.snap->ps.stats[STAT_PRIMARY];
 		cg.damageTime = 0;
 		cg.deathTime = 0;
+		cg.acGun = 0;
 		trap_S_StartLocalSound( media.spawn, CHAN_LOCAL );
 	}
 

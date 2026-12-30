@@ -74,6 +74,7 @@ void ClientBegin( int clientNum ) {
 	cl->enterTime = level.time;
 	ClientSpawn( ent );
 	G_CalculateRanks();
+	G_LoadStreaks( ent );
 }
 
 void ClientDisconnect( int clientNum ) {
@@ -84,6 +85,7 @@ void ClientDisconnect( int clientNum ) {
 	if ( !g_clients[clientNum].connected ) {
 		return;
 	}
+	G_EndGunship( ent );
 	trap_SendServerCommand( -1, va( "print \"%s^7 left\n\"", g_clients[clientNum].name ) );
 	trap_UnlinkEntity( ent );
 	ent->inuse = qfalse;
@@ -174,16 +176,34 @@ static void GiveLevelWeapon( gentity_t *ent ) {
 	cl->ps.stats[STAT_RESERVE_PRI] = cl->ps.stats[STAT_RESERVE_SEC] = bg_weapons[w].reserve;
 	cl->ps.stats[STAT_GRENADES] = 0;
 	cl->ps.stats[STAT_BLOOM] = 0;
+	for ( level_ = HL_ATT_PRI ; level_ <= HL_GL_AMMO ; level_++ ) {
+		cl->ps.ammo[level_] = 0;
+	}
 	cl->ps.weapon = w;
 	cl->ps.weaponstate = WEAPON_RAISING;
 	cl->ps.weaponTime = 250;
 }
 
+// bots show off the odd attachment and camo
+static void BotKit( loadout_t *l ) {
+	int		i, a, w;
+
+	l->primary = rand() % NUM_PRIMARIES;
+	l->secondary = rand() % NUM_SECONDARIES;
+	l->perk = rand() % NUM_PERKS;
+	for ( i = 0 ; i < 2 ; i++ ) {
+		w = i ? bg_secondaries[l->secondary] : bg_primaries[l->primary];
+		a = rand() % NUM_ATTACHMENTS;
+		l->att[i] = a != ATT_LAUNCHER && rand() % 2 && BG_AttachKills( w, a ) > 0 ? a : ATT_NONE;
+		l->camo[i] = rand() % 3 ? 0 : 1 + rand() % ( NUM_CAMOS - 1 );
+	}
+}
+
 void GiveLoadout( gentity_t *ent ) {
 	gclient_t			*cl;
 	char				userinfo[MAX_INFO_STRING];
-	int					p, s, perk, primary, secondary, mult;
-	const weaponDef_t	*w;
+	loadout_t			l;
+	int					i, weapon, reserve;
 
 	cl = ent->client;
 	if ( g_gametype.integer == GT_GUNGAME ) {
@@ -191,29 +211,31 @@ void GiveLoadout( gentity_t *ent ) {
 		return;
 	}
 	if ( cl->isBot ) {
-		p = rand() % NUM_PRIMARIES;
-		s = rand() % NUM_SECONDARIES;
-		perk = rand() % NUM_PERKS;
+		BotKit( &l );
 	} else {
 		trap_GetUserinfo( ent - g_entities, userinfo, sizeof( userinfo ) );
-		BG_ParseLoadout( Info_ValueForKey( userinfo, "hl_loadout" ), &p, &s, &perk );
+		BG_ParseLoadout( Info_ValueForKey( userinfo, "hl_loadout" ), &l );
 	}
-	primary = bg_primaries[p];
-	secondary = bg_secondaries[s];
-	mult = perk == PERK_BANDOLIER ? 2 : 1;
-
-	cl->ps.stats[STAT_WEAPONS] = ( 1 << WP_KNIFE ) | ( 1 << primary ) | ( 1 << secondary );
-	cl->ps.stats[STAT_PRIMARY] = primary;
-	cl->ps.stats[STAT_SECONDARY] = secondary;
-	cl->ps.stats[STAT_PERK] = perk;
-	w = &bg_weapons[primary];
-	cl->ps.ammo[primary] = w->mag;
-	cl->ps.stats[STAT_RESERVE_PRI] = w->reserve * mult;
-	w = &bg_weapons[secondary];
-	cl->ps.ammo[secondary] = w->mag;
-	cl->ps.stats[STAT_RESERVE_SEC] = w->reserve * mult;
-	cl->ps.stats[STAT_GRENADES] = perk == PERK_BANDOLIER ? 4 : 2;
-	cl->ps.weapon = primary;
+	cl->ps.stats[STAT_WEAPONS] = 1 << WP_KNIFE;
+	cl->ps.stats[STAT_PRIMARY] = bg_primaries[l.primary];
+	cl->ps.stats[STAT_SECONDARY] = bg_secondaries[l.secondary];
+	cl->ps.stats[STAT_PERK] = l.perk;
+	cl->ps.ammo[HL_ATT_PRI] = l.att[0];
+	cl->ps.ammo[HL_ATT_SEC] = l.att[1];
+	cl->ps.ammo[HL_CAMOS] = l.camo[0] | ( l.camo[1] << 8 );
+	cl->ps.ammo[HL_GL_AMMO] = l.att[0] == ATT_LAUNCHER ? ( l.perk == PERK_BANDOLIER ? 3 : 2 ) : 0;
+	for ( i = 0 ; i < 2 ; i++ ) {
+		weapon = i ? bg_secondaries[l.secondary] : bg_primaries[l.primary];
+		reserve = bg_weapons[weapon].reserve * ( l.perk == PERK_BANDOLIER ? 2 : 1 );
+		if ( l.att[i] == ATT_EXTMAG ) {
+			reserve += reserve / 4;
+		}
+		cl->ps.stats[STAT_WEAPONS] |= 1 << weapon;
+		cl->ps.ammo[weapon] = BG_MagSize( weapon, l.att[i] );
+		cl->ps.stats[i ? STAT_RESERVE_SEC : STAT_RESERVE_PRI] = reserve;
+	}
+	cl->ps.stats[STAT_GRENADES] = l.perk == PERK_BANDOLIER ? 4 : 2;
+	cl->ps.weapon = cl->ps.stats[STAT_PRIMARY];
 	cl->ps.weaponstate = WEAPON_RAISING;
 	cl->ps.weaponTime = 250;
 }
@@ -327,6 +349,9 @@ static void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 			break;
 		case EV_THROW:
 			ThrowGrenade( ent );
+			break;
+		case EV_USE_ITEM0:
+			FireLauncher( ent );
 			break;
 		default:
 			break;
@@ -456,6 +481,8 @@ void SetTeam( gentity_t *ent, team_t team ) {
 	if ( cl->team != TEAM_SPECTATOR && ent->health > 0 ) {
 		ent->health = 0;
 	}
+	G_EndGunship( ent );
+	cl->streak = 0;
 	cl->team = team;
 	cl->ps.persistant[PERS_SCORE] = 0;
 	cl->deaths = 0;
@@ -509,6 +536,14 @@ void ClientCommand( int clientNum ) {
 				trap_SendServerCommand( i, va( "chat \"%s^7: ^2%s\"", ent->client->name, text ) );
 			}
 		}
+	} else if ( !Q_stricmp( cmd, "streak" ) ) {
+		trap_Argv( 1, arg, sizeof( arg ) );
+		G_UseStreak( ent, atoi( arg ) - 1 );
+	} else if ( !Q_stricmp( cmd, "givestreaks" ) && trap_Cvar_VariableIntegerValue( "sv_cheats" ) ) {
+		for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
+			ent->client->held[i]++;
+		}
+		G_SendStreaks( ent, -1 );
 	} else if ( !Q_stricmp( cmd, "score" ) ) {
 		G_SendScores( ent );
 	} else if ( !Q_stricmp( cmd, "setviewpos" ) && trap_Cvar_VariableIntegerValue( "sv_cheats" ) ) {

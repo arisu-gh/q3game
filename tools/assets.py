@@ -321,9 +321,29 @@ def textures():
     mat('nade', (62, 78, 46), 8, 10, 0.2, 0.4, 0.4)
     mat('shell', (150, 40, 30), 6, 6, 0.3, 0.5)
     mat('optic_red', (255, 60, 40), 2, 2)
+    gun_camos(T)
 
     sky()
     hud()
+
+def gun_camos(S):
+    def blobs(colors, cells, cover):
+        img = tint(S, colors[0])
+        for i, c in enumerate(colors[1:]):
+            img = mix(img, c, (fbm(S, cells + i, 3) - cover) * 14)
+        return img
+    y, x = np.mgrid[0:S, 0:S]
+    def put(name, col, spec=0.18, gloss=0.4):
+        material('textures/models/gc_' + name, col + (rng.random((S, S)) - 0.5)[..., None] * 7, fbm(S, 48, 3), spec, gloss, 0.5)
+    put('woodland', blobs([(92, 104, 62), (110, 82, 48), (48, 66, 36), (26, 28, 22)], 6, 0.56))
+    put('desert', blobs([(196, 170, 122), (160, 128, 84), (222, 204, 164), (120, 96, 66)], 5, 0.57))
+    q = S // 48
+    dig = blobs([(128, 134, 140), (78, 86, 96), (178, 182, 184), (40, 46, 56)], 7, 0.55)
+    put('digital', dig[(y // q) * q, (x // q) * q])
+    stripes = np.sin((x + y * 0.45) / S * 2 * math.pi * 9 + (fbm(S, 5, 4) - 0.5) * 11)
+    put('redtiger', mix(blobs([(178, 34, 26), (226, 92, 30)], 4, 0.55), (22, 14, 12), (stripes - 0.45) * 5), 0.3, 0.55)
+    shine = np.sin((x - y) / S * 2 * math.pi * 3 + fbm(S, 3, 3) * 4)
+    put('gold', tint(S, (214, 164, 52)) + shine[..., None] * np.array((38.0, 34.0, 18.0)), 0.75, 0.75)
 
 def sky():
     S = 1024
@@ -758,18 +778,6 @@ def rifle(m):
     m.box('black', 0.8, 3.6, -0.86, -0.78, 1.0, 1.75, 0.03)          # ejection port
     m.cyl('black', (-1.0, -0.7, 1.8), (-1.6, -1.05, 1.8), 0.3)
     m.box('black', -4.5, -3.9, -0.7, 0.7, 1.95, 2.3, 0.12)           # charging handle
-    # tube red dot around the sight line at z = 4.2: mount, body, lens bells, turrets
-    m.plate('black', [(-1.3, 2.3), (1.3, 2.3), (1.0, 2.75), (-1.0, 2.75)], -0.6, 0.6, 0.14)
-    m.box('black', -0.6, 0.6, -0.45, 0.45, 2.65, 2.95, 0.1)
-    hollow(m, 'gunmetal', 4.2, 1.18, [(-1.75, 1.34), (-1.65, 1.50), (-1.05, 1.50), (-0.9, 1.36),
-                                      (0.9, 1.36), (1.05, 1.52), (1.65, 1.52), (1.75, 1.36)])
-    m.cyl('black', (0, 0, 5.45), (0, 0, 5.95), 0.42)                  # elevation turret
-    m.cyl('black', (0, -1.25, 4.2), (0, -1.85, 4.2), 0.46)            # windage turret
-    m.cyl('steel', (0, -1.85, 4.2), (0, -1.95, 4.2), 0.2, n=10)
-    for s in (-1, 1):
-        m.cyl('steel', (s * 0.7, -0.5, 2.65), (s * 0.7, -0.75, 2.65), 0.16, n=8)
-    m.box('black', 10.9, 11.3, -0.16, 0.16, 2.25, 3.0, 0.06)
-
 def smg(m):
     m.loft('gunmetal', [((-4, 0, 1.2), (0, 0.72, 0), (0, 0, 0.95)), ((-3.6, 0, 1.2), (0, 0.86, 0), (0, 0, 1.05)),
                         ((6.2, 0, 1.2), (0, 0.86, 0), (0, 0, 1.05)), ((6.6, 0, 1.2), (0, 0.7, 0), (0, 0, 0.9))], 20)
@@ -788,7 +796,6 @@ def smg(m):
     m.plate('black', [(-9.3, 1.8), (-10.2, 1.7), (-10.4, -1.5), (-9.5, -1.6)], -1.0, 1.0, 0.25)
     screws(m, [(-2.4, 0.9), (4.0, 0.9)], 0.86)
     m.box('black', 0.4, 3.0, -0.92, -0.82, 1.0, 1.6, 0.03)
-    irons(m, -2.5, 8.6, 3.5, 2.2)
 
 def shotgun(m):
     m.plate('gunmetal', [(-4.2, -0.3), (3.2, -0.45), (4.0, 0.0), (4.0, 1.9), (3.4, 2.1), (-3.0, 2.1), (-4.2, 1.4)], -0.82, 0.82, 0.3)
@@ -807,7 +814,6 @@ def shotgun(m):
     trigger(m, 0.8, 2.6, -0.35, 'gunmetal')
     screws(m, [(-3.0, 0.3), (2.4, 0.3)], 0.82)
     m.box('black', -0.8, 2.6, -0.87, -0.78, 0.8, 1.6, 0.03)
-    irons(m, -2.0, 18.2, 3.0, 2.0)
     for k in range(4):
         m.cyl('shell', (-2.5 + k * 1.1, 0.98, 0.4), (-1.6 + k * 1.1, 0.98, 0.4), 0.34, n=12)
         m.cyl('brass', (-1.6 + k * 1.1, 0.98, 0.4), (-1.35 + k * 1.1, 0.98, 0.4), 0.36, n=12)
@@ -862,7 +868,6 @@ def lmg(m):
         m.tube('black', [(13, s * 0.6, 0.8), (18.5, s * 1.4, -1.4)], [0.26, 0.22], 8)
         m.box('black', 18.0, 19.2, s * 1.4 - 0.3, s * 1.4 + 0.3, -1.7, -1.3, 0.1)
     screws(m, [(-4.0, 0.3), (-1.0, 1.4), (4.0, 1.4), (6.0, 0.3)], 1.18)
-    irons(m, -3.5, 16.5, 4.0, 2.6)
 
 def pistol(m):
     m.plate('steel', [(-2.3, 0.65), (5.2, 0.65), (5.2, 1.8), (4.8, 2.1), (-1.9, 2.1), (-2.3, 1.7)], -0.55, 0.55, 0.18)
@@ -877,7 +882,6 @@ def pistol(m):
     trigger(m, 0.2, 2.2, -0.05, 'polymer')
     m.cyl('black', (-2.2, 0, 1.9), (-2.6, 0, 2.3), 0.3)
     screws(m, [(-0.9, -1.6), (0.6, 0.35)], 0.57, 0.18)
-    irons(m, -1.7, 4.7, 2.85, 2.1)
 
 def magnum(m):
     m.plate('gunmetal', [(-1.9, -0.3), (2.7, -0.3), (2.7, 2.1), (-1.0, 2.15), (-1.9, 1.3)], -0.48, 0.48, 0.16)
@@ -894,7 +898,6 @@ def magnum(m):
     trigger(m, -0.1, 1.8, -0.2, 'gunmetal')
     m.tube('steel', [(-1.6, 0, 1.6), (-2.3, 0, 2.3), (-2.9, 0, 2.4)], [0.3, 0.22, 0.2], 8)
     screws(m, [(-2.0, -1.5)], 0.66, 0.26)
-    irons(m, -1.5, 8.0, 2.95, 2.1)
 
 def knife(m):
     m.loft('polymer', [((-2.6, 0, 0), (0, 0.45, 0), (0, 0, 0.75)), ((-1.8, 0, 0), (0, 0.55, 0), (0, 0, 0.7)),
@@ -905,10 +908,93 @@ def knife(m):
     m.plate('steel', [(1.9, -0.6), (8.4, -0.65), (10.6, 0.55), (10.4, 0.75), (7.8, 0.75), (1.9, 0.75)], -0.14, 0.14, 0.11)
     m.box('black', 2.4, 7.4, -0.15, 0.15, 0.12, 0.34, 0.05)
 
+# ---- attachments: separate models drawn with the gun's own transform
+IRONS = {'ar': (-2.6, 11.0, 3.6, 2.3), 'smg': (-2.5, 8.6, 3.5, 2.2), 'shotgun': (-2.0, 18.2, 3.0, 2.0),
+         'lmg': (-3.5, 16.5, 4.0, 2.6), 'pistol': (-1.7, 4.7, 2.85, 2.1), 'magnum': (-1.5, 8.0, 2.95, 2.1)}
+# where an optic sits: x, top of the gun there, height of the sight line above it
+OPTIC = {'ar': (0.0, 2.3, 1.9), 'smg': (0.6, 2.55, 1.75), 'shotgun': (0.0, 2.05, 1.8),
+         'lmg': (0.2, 2.72, 1.85), 'pistol': (0.3, 2.08, 0.95), 'magnum': (0.6, 2.28, 0.95)}
+ACOG_UP = 1.7
+
+def red_dot(m, x, base, up):
+    z = base + up
+    if up < 1.2:       # pistols get a small open reflex sight
+        m.plate('black', [(x - 0.8, base), (x + 0.8, base), (x + 0.6, base + 0.35), (x - 0.7, base + 0.35)], -0.5, 0.5, 0.1)
+        for s in (-1, 1):
+            m.box('black', x + 0.2, x + 0.6, s * 0.56 - 0.08, s * 0.56 + 0.08, base + 0.3, z + 0.55, 0.06)
+        m.box('black', x + 0.2, x + 0.6, -0.62, 0.62, z + 0.5, z + 0.68, 0.06)
+        return
+    r = up - 0.72
+    m.plate('black', [(x - 1.3, base), (x + 1.3, base), (x + 1.0, z - r - 0.2), (x - 1.0, z - r - 0.2)], -0.6, 0.6, 0.14)
+    m.box('black', x - 0.6, x + 0.6, -0.45, 0.45, z - r - 0.3, z - r + 0.05, 0.1)
+    k = r / 1.18
+    hollow(m, 'gunmetal', z, r, [(x - 1.75, 1.34 * k), (x - 1.65, 1.50 * k), (x - 1.05, 1.50 * k), (x - 0.9, 1.36 * k),
+                                 (x + 0.9, 1.36 * k), (x + 1.05, 1.52 * k), (x + 1.65, 1.52 * k), (x + 1.75, 1.36 * k)])
+    m.cyl('black', (x, 0, z + r + 0.1), (x, 0, z + r + 0.6), 0.42)
+    m.cyl('black', (x, -r - 0.1, z), (x, -r - 0.7, z), 0.46)
+
+def acog(m, x, base):
+    z = base + ACOG_UP
+    m.plate('black', [(x - 1.2, base), (x + 1.4, base), (x + 1.1, z - 0.85), (x - 0.9, z - 0.85)], -0.55, 0.55, 0.12)
+    hollow(m, 'fde', z, 0.72, [(x - 2.0, 1.0), (x - 1.2, 1.02), (x - 0.7, 0.86), (x + 0.7, 0.9), (x + 1.6, 1.22), (x + 2.6, 1.24)])
+    m.box('fde', x - 0.6, x + 0.9, -0.4, 0.4, z + 0.72, z + 1.15, 0.14)
+    m.box('optic_red', x - 0.4, x + 0.7, -0.16, 0.16, z + 1.1, z + 1.24, 0.05)
+
+def silencer(m, tip, mz, r):
+    m.cyl('black', (tip - 0.5, 0, mz), (tip + 0.2, 0, mz), r * 0.7)
+    m.cyl('black', (tip + 0.2, 0, mz), (tip + 4.4, 0, mz), r)
+    for k in range(3):
+        m.cyl('gunmetal', (tip + 0.6 + k * 1.35, 0, mz), (tip + 0.8 + k * 1.35, 0, mz), r + 0.05)
+
+def foregrip(m, x, z):
+    m.box('black', x - 0.7, x + 0.7, -0.45, 0.45, z - 0.3, z + 0.15, 0.1)
+    m.plate('polymer', [(x - 0.55, z - 0.2), (x + 0.45, z - 0.2), (x + 0.3, z - 2.6), (x - 0.75, z - 2.6)], -0.45, 0.45, 0.3)
+
+def extmag(m, gun):
+    if gun == 'shotgun':
+        m.cyl('black', (16.9, 0, 0.3), (18.9, 0, 0.3), 0.47)
+        m.cyl('steel', (18.8, 0, 0.3), (19.3, 0, 0.3), 0.56)
+        return
+    profile, y0, y1 = {
+        'ar': ([(3.55, -5.75), (5.85, -5.05), (6.9, -7.3), (4.6, -8.0)], -0.55, 0.55),
+        'smg': ([(3.7, -6.1), (5.35, -5.7), (6.3, -8.2), (4.7, -8.7)], -0.46, 0.46),
+        'sniper': ([(1.75, -2.15), (4.5, -2.05), (4.75, -3.9), (2.0, -4.0)], -0.56, 0.56),
+        'lmg': ([(1.0, -4.8), (5.6, -4.8), (5.4, -6.9), (1.3, -6.9)], -1.0, 3.3),
+        'pistol': ([(-2.6, -3.85), (-0.45, -4.05), (-0.65, -5.7), (-2.9, -5.35)], -0.5, 0.5),
+    }[gun]
+    m.plate('black', profile, y0, y1, 0.16)
+
+def launcher(m):
+    m.cyl('gunmetal', (6.8, 0, -0.75), (14.0, 0, -0.75), 0.74)
+    m.cyl('black', (13.6, 0, -0.75), (14.4, 0, -0.75), 0.86)
+    m.cyl('black', (6.3, 0, -0.75), (6.8, 0, -0.75), 0.9)
+    m.box('black', 6.6, 9.0, -0.35, 0.35, -0.2, 0.25, 0.08)
+    m.plate('black', [(6.4, -1.3), (7.1, -1.3), (6.9, -2.3), (6.5, -2.3)], -0.2, 0.2, 0.08)
+
+def attachments(name, tip, mz):
+    """returns {attachment key: builder} for one gun"""
+    out = {}
+    if name in IRONS:
+        out['irons'] = lambda m: irons(m, *IRONS[name])
+    if name in OPTIC:
+        x, base, up = OPTIC[name]
+        out['dot'] = lambda m: red_dot(m, x, base, up)
+        if name in ('ar', 'lmg'):
+            out['acog'] = lambda m: acog(m, x, base)
+    if name in ('ar', 'smg', 'sniper', 'pistol'):
+        out['sil'] = lambda m: silencer(m, tip, mz, 0.56 if name == 'pistol' else 0.72)
+    if name in ('shotgun', 'lmg'):
+        out['grip'] = lambda m: foregrip(m, 12.2 if name == 'shotgun' else 11.4, -0.6 if name == 'shotgun' else -0.5)
+    if name in ('ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol'):
+        out['ext'] = lambda m: extmag(m, name)
+    if name == 'ar':
+        out['gl'] = launcher
+    return out
+
 # name: builder, sight(x,z), eye distance, hip(fwd,left,up), support hand (x,z) or None
 WEAPONS = [
     ('knife', knife, (0, 0), 12, (13, -5.5, -5.5), None),
-    ('ar', rifle, (0, 4.2), 11, (12.5, -4.6, -6.4), (9.5, 0.2)),
+    ('ar', rifle, (-2.6, 3.6), 11, (12.5, -4.6, -6.4), (9.5, 0.2)),
     ('smg', smg, (-2.5, 3.5), 9.5, (12, -4.4, -5.8), (8.5, -0.1)),
     ('shotgun', shotgun, (-2.0, 3.0), 9.5, (13, -4.6, -5.8), (9.5, -0.5)),
     ('sniper', sniper, (-4.5, 3.8), 7, (13, -4.8, -6.4), (8, -0.2)),
@@ -916,6 +1002,43 @@ WEAPONS = [
     ('pistol', pistol, (-1.7, 2.85), 12, (14, -4.2, -5.0), None),
     ('magnum', magnum, (-1.5, 2.95), 12.5, (14, -4.2, -5.0), None),
 ]
+CAMOS = ('woodland', 'desert', 'digital', 'redtiger', 'gold')
+CAMO_MATS = ('gunmetal', 'polymer', 'fde', 'wood', 'steel')
+
+def aircraft():
+    m = Model()     # attack jet, nose along +x
+    m.loft('gunmetal', [((-60, 0, 0), (0, 5, 0), (0, 0, 4)), ((-30, 0, 0), (0, 9, 0), (0, 0, 8)), ((25, 0, 0), (0, 8, 0), (0, 0, 8)), ((62, 0, -1), (0, 1, 0), (0, 0, 1))], 14)
+    for sd in (-1, 1):
+        for x0, x1, x2, x3, y in ((14, -14, -26, -4, 52), (-40, -54, -62, -56, 26)):
+            m.poly('gunmetal', [(x0, sd * 6, 0), (x1, sd * y, 0), (x2, sd * y, 0), (x3, sd * 6, 0)][::sd])
+            m.poly('gunmetal', [(x0, sd * 6, -0.6), (x1, sd * y, -0.6), (x2, sd * y, -0.6), (x3, sd * 6, -0.6)][::-sd])
+    m.plate('black', [(-48, 6), (-62, 26), (-68, 26), (-62, 6)], -0.8, 0.8, 0.3)
+    m.loft('lens', [((20, 0, 7), (0, 3.5, 0), (0, 0, 3)), ((34, 0, 7), (0, 4, 0), (0, 0, 4)), ((46, 0, 4), (0, 1, 0), (0, 0, 1))], 12)
+    m.cyl('black', (-66, 0, 0), (-60, 0, 0), 4.5)
+    m.write('models/jet.md3')
+    m = Model()     # gunship helicopter
+    m.loft('fde', [((-20, 0, 0), (0, 7, 0), (0, 0, 9)), ((0, 0, -1), (0, 11, 0), (0, 0, 13)), ((24, 0, -2), (0, 9, 0), (0, 0, 10)), ((38, 0, -5), (0, 3, 0), (0, 0, 3))], 16)
+    m.loft('lens', [((12, 0, 8), (0, 6, 0), (0, 0, 5)), ((26, 0, 5), (0, 6, 0), (0, 0, 5)), ((34, 0, 0), (0, 2, 0), (0, 0, 2))], 12)
+    m.tube('fde', [(-18, 0, 2), (-68, 0, 4)], [5, 2], 12)
+    m.plate('black', [(-62, 4), (-70, 20), (-76, 20), (-70, 2)], -0.8, 0.8, 0.3)
+    for sd in (-1, 1):
+        m.box('black', -6, 6, sd * 9, sd * 24, -3, -1, 0.5) if sd > 0 else m.box('black', -6, 6, -24, -9, -3, -1, 0.5)
+        m.cyl('gunmetal', (-7, sd * 21, -6), (10, sd * 21, -6), 4)
+        m.tube('black', [(-14, sd * 11, -18), (24, sd * 11, -18)], [1.2, 1.2], 8)
+        for x in (-6, 14):
+            m.tube('black', [(x, sd * 7, -10), (x, sd * 11, -18)], [1, 1], 6)
+    m.cyl('gunmetal', (0, 0, 11), (0, 0, 18), 2.5)
+    m.cyl('black', (30, 0, -12), (44, 0, -12), 1.4)
+    m.write('models/heli.md3')
+    m = Model()     # main rotor, spun by the client
+    for a in range(4):
+        c, sn = math.cos(a * math.pi / 2), math.sin(a * math.pi / 2)
+        side = np.array((-sn, c, 0)) * 2.6
+        p = [np.array((c * 4, sn * 4, 0)) - side * 0.5, np.array((c * 70, sn * 70, 0)) - side, np.array((c * 70, sn * 70, 0)) + side, np.array((c * 4, sn * 4, 0)) + side * 0.5]
+        m.poly('black', p); m.poly('black', p[::-1])
+    m.cyl('black', (0, 0, -1), (0, 0, 2), 3.5)
+    m.write('models/rotor.md3')
+
 ORDER = ['none', 'knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum', 'grenade']
 
 def weapons(src_header):
@@ -938,17 +1061,29 @@ def weapons(src_header):
                 hand(view, (support[0], 0, support[1]), 'left', 'x')
         view.write('models/v_%s.md3' % name)
         data[name] = ((tip, mz), sight, hip, eye)
+        for key, build_att in attachments(name, tip, mz).items():
+            a = Model(); build_att(a); a.write('models/a_%s_%s.md3' % (name, key))
+        # a skin per camo: body surfaces swap texture, hands and black parts keep theirs
+        for kind, model in (('w', world), ('v', view)):
+            for camo in CAMOS:
+                lines = ['%s,textures/models/%s' % (mat, 'gc_' + camo if mat in CAMO_MATS else mat) for mat in model.surf]
+                open(path('models/skins/%s_%s_%s.skin' % (name, camo, kind)), 'w').write('\n'.join(lines) + '\n')
     g = Model()
     g.loft('nade', [((0, 0, z), (r, 0, 0), (0, r, 0)) for z, r in ((-1.9, 0.8), (-1.5, 1.45), (-0.6, 1.8), (0.5, 1.8), (1.5, 1.4), (2.0, 0.7))], 18)
     g.cyl('steel', (0, 0, 1.9), (0, 0, 2.8), 0.6)
     g.tube('steel', [(0, 0, 2.7), (1.3, 0, 2.5), (1.9, 0, 0.8)], [0.22, 0.22, 0.2], 8)
     g.write('models/w_grenade.md3')
 
+    aircraft()
     out = '// included by cg_view.c only; cg_local.h declares weaponData_t and the extern\n'
     out += '// generated by tools/assets.py\nconst weaponData_t weaponData[WP_NUM_WEAPONS] = {\n'
     for n in ORDER:
         mz, st, hip, eye = data.get(n, ((0, 0), (0, 0), (0, 0, 0), 0))
-        out += '\t{ {%.2ff,%.2ff}, {%.2ff,%.2ff}, {%.2ff,%.2ff,%.2ff}, %.2ff },\n' % (*mz, *st, *hip, eye)
+        dot = scope = st
+        if n in OPTIC:
+            x, base, up = OPTIC[n]
+            dot, scope = (x, base + up), (x, base + ACOG_UP)
+        out += '\t{ {%.2ff,%.2ff}, {%.2ff,%.2ff}, {%.2ff,%.2ff,%.2ff}, %.2ff, {%.2ff,%.2ff}, {%.2ff,%.2ff} },\n' % (*mz, *st, *hip, eye, *dot, *scope)
     open(src_header, 'w').write(out + '};\n')
 
 def soldiers():
@@ -1168,6 +1303,29 @@ def sounds():
         m = int(rng.integers(80, 500))
         boom[i:i + m] += band(noise1(m), 700, 6000) * np.hanning(m) * rng.random() * 0.45 * math.exp(-i / SR / 0.6)
     wav('explode', reverb(boom, 0.45, 0.65), 0.98)
+    for gun, k in (('ar', 1.0), ('smg', 1.2), ('sniper', 0.7), ('pistol', 1.35)):
+        n = secs(0.2)
+        puff = band(noise1(n), 300, 3200 * k) * env(n, 0.001, 0.022) * 2 + ring(n, 0.012, (1500 * k, 2700 * k), 0.012, 0.35)
+        wav('fire_%s_sil' % gun, puff + thump(n, 150 * k, 70, 0.02, 0.03), 0.42)
+    n = secs(0.5)
+    wav('thunk', thump(n, 190, 55, 0.04, 0.09) * 2 + band(noise1(n), 200, 2400) * env(n, 0.001, 0.05) + ring(n, 0.02, (700, 1300), 0.03, 0.3), 0.85)
+    # helicopter: blade slap, loops cleanly at a whole number of beats
+    n = secs(1.2); t = np.arange(n) / SR
+    slap = np.clip(np.sin(2 * math.pi * 12.5 * t), 0, 1) ** 6
+    wav_loop = band(noise1(n), 40, 420) * slap * 3 + np.sin(2 * math.pi * 50 * t) * slap * 0.8 + band(noise1(n), 1500, 4000) * 0.06
+    wav('heli', wav_loop, 0.8)
+    n = secs(3.2); t = np.arange(n) / SR
+    wav('jet', (band(noise1(n), 100, 1800) * 2 + band(noise1(n), 2500, 7000) * 0.7) * np.exp(-((t - 1.7) / 0.6) ** 2), 0.9)
+    n = secs(3.6); t = np.arange(n) / SR
+    f = 520 + 260 * np.sin(2 * math.pi * 0.55 * t - 1.6)
+    wail = np.tanh(np.sin(2 * math.pi * np.cumsum(f) / SR) * 2.5)
+    wav('moab', band(wail, 200, 3000) * env(n, 0.3, 30), 0.55)
+    n = secs(5.0); t = np.arange(n) / SR
+    nuke = band(noise1(n), 20, 320) * env(n, 0.01, 1.3) * 5 + thump(n, 90, 18, 0.6, 1.5) * 4 + band(noise1(n), 400, 6000) * env(n, 0.001, 0.25) * 2
+    wav('moabhit', reverb(np.tanh(nuke * 1.2), 0.4, 1.0), 0.99)
+    for i, (dur, hz, decay, punch) in enumerate(((0.9, 900, 0.16, 46), (0.4, 1800, 0.06, 80), (0.14, 3200, 0.02, 130))):
+        n = secs(dur)
+        wav('ship%d' % i, band(noise1(n), 60, hz) * env(n, 0.001, decay) * 3 + thump(n, punch * 2, punch * 0.6, 0.03, decay) * 2, 0.8)
     n = secs(0.3)
     wav('bounce', ring(n, 0.002, (690, 1480, 2350), 0.03, 0.5), 0.6)
     imp = ring(secs(0.2), 0.001, (2900, 4600), 0.012, 0.3) + band(noise1(secs(0.2)), 400, 5000) * env(secs(0.2), 0.001, 0.022) * 1.6
@@ -1197,6 +1355,7 @@ def scripts():
     for u in ('red', 'blue'):
         s += 'band_%s\n{\n\t{\n\t\tmap textures/models/band_%s.tga\n\t\trgbGen identityLighting\n\t}\n}\n' % (u, u)
     s += 'textures/models/optic_red\n{\n\t{\n\t\tmap textures/models/optic_red.tga\n\t\trgbGen identity\n\t}\n}\n'
+    s += 'thermal\n{\n\t{\n\t\tmap $whiteimage\n\t\trgbGen const ( 0.95 0.95 0.95 )\n\t}\n}\n'
     s += 'textures/hl/sky\n{\n\tsurfaceparm sky\n\tsurfaceparm noimpact\n\tsurfaceparm nomarks\n\tsurfaceparm nolightmap\n\tskyparms env/hl 1024 -\n}\n'
     open(path('scripts/hardline.shader'), 'w').write(s)
 

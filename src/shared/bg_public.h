@@ -603,13 +603,8 @@ typedef enum {
 	MOD_SUICIDE,
 	MOD_TARGET_LASER,
 	MOD_TRIGGER_HURT,
-#ifdef MISSIONPACK
-	MOD_NAIL,
-	MOD_CHAINGUN,
-	MOD_PROXIMITY_MINE,
-	MOD_KAMIKAZE,
-	MOD_JUICED,
-#endif
+	MOD_NAIL,			// MOAB
+	MOD_CHAINGUN,		// under barrel launcher
 	MOD_GRAPPLE
 } meansOfDeath_t;
 

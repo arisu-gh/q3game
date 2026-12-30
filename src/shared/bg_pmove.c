@@ -1510,7 +1510,7 @@ static void PM_StartReload( void ) {
 	int					msec;
 
 	w = &bg_weapons[pm->ps->weapon];
-	if ( !w->mag || pm->ps->ammo[pm->ps->weapon] >= w->mag || pm->ps->stats[PM_ReserveStat()] <= 0 ) {
+	if ( !w->mag || pm->ps->ammo[pm->ps->weapon] >= BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) || pm->ps->stats[PM_ReserveStat()] <= 0 ) {
 		return;
 	}
 	msec = w->reloadMsec;
@@ -1545,6 +1545,9 @@ static void PM_AimAndSprint( void ) {
 	if ( pm->ps->stats[STAT_PERK] == PERK_QUICKHANDS ) {
 		rate = rate * 65 / 100;
 	}
+	if ( BG_Attachment( pm->ps, pm->ps->weapon ) == ATT_ACOG ) {
+		rate += 70;
+	}
 	ads = pm->ps->stats[STAT_ADS];
 	if ( aim ) {
 		ads += pml.msec * 1000 / rate;
@@ -1573,6 +1576,9 @@ static void PM_Recoil( void ) {
 	scale = 1.0f - 0.0004f * pm->ps->stats[STAT_ADS];
 	if ( pm->ps->pm_flags & PMF_DUCKED ) {
 		scale *= 0.75f;
+	}
+	if ( BG_Attachment( pm->ps, pm->ps->weapon ) == ATT_GRIP ) {
+		scale *= 0.62f;
 	}
 	yaw = ( ( ( pm->cmd.serverTime * 37 ) % 201 ) - 100 ) * 0.01f;
 	pm->ps->delta_angles[PITCH] -= ANGLE2SHORT( w->kickPitch * scale );
@@ -1605,6 +1611,11 @@ static void PM_Weapon( void ) {
 		pm->ps->pm_flags &= ~PMF_FIRE_HELD;
 	}
 
+	// the hands are busy with the gunship
+	if ( pm->ps->stats[STAT_FLAGS] & FLAG_GUNSHIP ) {
+		return;
+	}
+
 	// frag and quick melee work on top of whatever is in hand
 	if ( !( pm->cmd.buttons & ( BUTTON_GRENADE | BUTTON_MELEE ) ) ) {
 		pm->ps->stats[STAT_FLAGS] &= ~FLAG_NADE_HELD;
@@ -1624,6 +1635,17 @@ static void PM_Weapon( void ) {
 			PM_AddEvent( EV_MELEE );
 			return;
 		}
+	}
+
+	// the under barrel launcher has its own trigger
+	if ( ( pm->cmd.buttons & BUTTON_LAUNCHER ) && pm->ps->weaponTime <= 0 && pm->ps->ammo[HL_GL_AMMO] > 0
+		&& ( pm->ps->weaponstate == WEAPON_READY || pm->ps->weaponstate == WEAPON_FIRING )
+		&& BG_Attachment( pm->ps, pm->ps->weapon ) == ATT_LAUNCHER ) {
+		pm->ps->ammo[HL_GL_AMMO]--;
+		pm->ps->weaponstate = WEAPON_FIRING;
+		pm->ps->weaponTime = 1400;
+		PM_AddEvent( EV_USE_ITEM0 );
+		return;
 	}
 
 	// switching is allowed any time except mid shot, and cancels a reload
@@ -1648,7 +1670,7 @@ static void PM_Weapon( void ) {
 		return;
 	}
 	if ( pm->ps->weaponstate == WEAPON_RELOADING ) {
-		need = w->mag - pm->ps->ammo[pm->ps->weapon];
+		need = BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) - pm->ps->ammo[pm->ps->weapon];
 		reserve = pm->ps->stats[PM_ReserveStat()];
 		if ( need > reserve ) {
 			need = reserve;
@@ -1835,6 +1857,14 @@ void PmoveSingle (pmove_t *pmove) {
 		// keep the talk button set tho for when the cmd.serverTime > 66 msec
 		// and the same cmd is used multiple times in Pmove
 		pmove->cmd.buttons = BUTTON_TALK;
+		pmove->cmd.forwardmove = 0;
+		pmove->cmd.rightmove = 0;
+		pmove->cmd.upmove = 0;
+	}
+
+	// gunning the AC-130: the body stays put, only the view moves
+	if ( pm->ps->stats[STAT_FLAGS] & FLAG_GUNSHIP ) {
+		pmove->cmd.buttons &= BUTTON_TALK;
 		pmove->cmd.forwardmove = 0;
 		pmove->cmd.rightmove = 0;
 		pmove->cmd.upmove = 0;

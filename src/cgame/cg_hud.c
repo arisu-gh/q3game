@@ -97,6 +97,21 @@ static void Scope( void ) {
 	Draw_Rect( cx + s / 2 - 1, 0, cx - s / 2 + 1, 480, colBlack );
 }
 
+// chevron with range marks under it
+static void AcogReticle( float cx, float cy ) {
+	static vec4_t	red = { 1, 0.16f, 0.1f, 1 };
+	int				i;
+
+	for ( i = 0 ; i < 6 ; i++ ) {
+		Draw_Rect( cx - i * 1.1f - 0.7f, cy + i * 1.2f, 1.4f, 1.4f, red );
+		Draw_Rect( cx + i * 1.1f - 0.7f, cy + i * 1.2f, 1.4f, 1.4f, red );
+	}
+	Draw_Rect( cx - 0.6f, cy + 10, 1.2f, 30, colBlack );
+	for ( i = 0 ; i < 3 ; i++ ) {
+		Draw_Rect( cx - 6 + i * 1.5f, cy + 17 + i * 9, 12 - i * 3, 1, colBlack );
+	}
+}
+
 static void Crosshair( void ) {
 	playerState_t	*ps;
 	float			cx, cy, gap, len, spread;
@@ -114,8 +129,12 @@ static void Crosshair( void ) {
 		Scope();
 		return;
 	}
-	if ( cg.ads > 0.8f && w == WP_AR ) {
+	if ( cg.ads > 0.8f && BG_Attachment( ps, w ) == ATT_REDDOT ) {
 		Draw_Tinted( cx - 4, cy - 4, 8, 8, media.dot, colWhite );
+		return;
+	}
+	if ( cg.ads > 0.8f && BG_Attachment( ps, w ) == ATT_ACOG ) {
+		AcogReticle( cx, cy );
 		return;
 	}
 	if ( cg.ads > 0.35f || w == WP_SNIPER || ( ps->pm_flags & PMF_SPRINTING ) ) {
@@ -330,7 +349,7 @@ static void StatusBar( void ) {
 	Draw_Head( right - 190, 438, 23, col, va( "%i", health ), 0 );
 
 	Draw_Text( right, 403, 12, colText, bg_weapons[w].name, 2 );
-	mag = bg_weapons[w].mag;
+	mag = BG_MagSize( w, BG_Attachment( ps, w ) );
 	if ( mag ) {
 		clip = ps->ammo[w];
 		reserve = w == ps->stats[STAT_PRIMARY] ? ps->stats[STAT_RESERVE_PRI] : ps->stats[STAT_RESERVE_SEC];
@@ -354,6 +373,10 @@ static void StatusBar( void ) {
 		} else if ( clip <= mag / 4 ) {
 			Draw_Text( scr_w / 2, 266, 11, colYellow, "[R] Reload", 1 );
 		}
+	}
+	if ( BG_Attachment( ps, w ) == ATT_LAUNCHER ) {
+		Draw_Text( right - 90, 424, 11, ps->ammo[HL_GL_AMMO] ? colYellow : colDim,
+			va( "[B] M203  x%i", ps->ammo[HL_GL_AMMO] ), 2 );
 	}
 	if ( cgs.gametype != GT_GUNGAME ) {
 		for ( i = 0 ; i < ps->stats[STAT_GRENADES] ; i++ ) {
@@ -491,12 +514,149 @@ static void Scoreboard( void ) {
 		: va( "%s   -   %i XP", BG_RankName( BG_RankForXP( cg_xp.integer ) ), cg_xp.integer ), 1 );
 }
 
+// streaks waiting to be used, and how close the next one is
+static void Streaks( void ) {
+	int		i;
+	float	y = 350;
+
+	if ( cgs.gametype == GT_GUNGAME ) {
+		return;
+	}
+	for ( i = NUM_STREAKS - 1 ; i >= 0 ; i-- ) {
+		if ( !cg.held[i] ) {
+			continue;
+		}
+		Draw_Grad( scr_w - 210, y - 2, 210, 17, colPanel, qtrue );
+		Draw_Text( scr_w - 20, y, 11, colWhite, va( "%s%s   [%i]", bg_streakNames[i],
+			cg.held[i] > 1 ? va( " x%i", cg.held[i] ) : "", 4 + i ), 2 );
+		y -= 19;
+	}
+	for ( i = 0 ; i < NUM_STREAKS && cg.streak % STREAK_CYCLE >= bg_streakKills[i] ; i++ ) {
+	}
+	if ( i < NUM_STREAKS ) {
+		Draw_Text( scr_w - 20, 380, 10, colDim, va( "Killstreak %i   -   %s at %i", cg.streak, bg_streakNames[i],
+			cg.streak - cg.streak % STREAK_CYCLE + bg_streakKills[i] ), 2 );
+	}
+}
+
+static void Popups( void ) {
+	float	cx = scr_w / 2;
+
+	if ( cg.earnedTime && cg.time - cg.earnedTime < 3000 && cg.time >= cg.earnedTime ) {
+		Draw_Head( cx, 76, 20, colYellow, va( "%s READY", bg_streakNames[cg.earned] ), 1 );
+		Draw_Text( cx, 101, 12, colWhite, va( "Press %i to call it in", 4 + cg.earned ), 1 );
+	}
+	if ( cg.unlockTime && cg.time - cg.unlockTime < 3500 && cg.time >= cg.unlockTime ) {
+		Draw_Head( cx, 344 - 92, 16, colYellow, cg.unlockTitle, 1 );
+		Draw_Text( cx, 272, 11, colWhite, cg.unlockText, 1 );
+	}
+}
+
+// the sky goes white when the MOAB lands
+static void Moab( void ) {
+	int		left;
+	vec4_t	col;
+
+	if ( !cg.moabAt ) {
+		return;
+	}
+	left = cg.moabAt - cg.time;
+	if ( left > 0 && left < 10000 ) {
+		Draw_Head( scr_w / 2, 118, 30, colRed, va( "MOAB  %i", left / 1000 + 1 ), 1 );
+	} else if ( left <= 0 && left > -3000 ) {
+		if ( cg.moabPlayed != cg.moabAt ) {
+			cg.moabPlayed = cg.moabAt;
+			trap_S_StartLocalSound( media.nuke, CHAN_ANNOUNCER );
+			cg.shake += 8;
+		}
+		Vector4Set( col, 1, 0.93f, 0.75f, 1 + left / 3000.0f );
+		Draw_Rect( 0, 0, scr_w, 480, col );
+	}
+}
+
+// the AC-130's camera: reticle per cannon, markers and the clock
+static void GunshipHud( void ) {
+	static const char	*names[NUM_SHIP_GUNS] = { "105 mm", "40 mm", "25 mm" };
+	static vec4_t		tint = { 0.05f, 0.09f, 0.08f, 0.35f }, ink = { 0.93f, 0.96f, 0.93f, 0.9f };
+	float				cx = scr_w / 2, cy = 240, x, y, f;
+	centity_t			*cent;
+	vec3_t				p;
+	int					i, g = cg.acGun;
+
+	Draw_Rect( 0, 0, scr_w, 480, tint );
+	Draw_Tinted( 0, 0, scr_w, 480, media.vignette, colBlack );
+	if ( g == GUN_105 ) {
+		Draw_Rect( cx - 90, cy - 1, 70, 2, ink );
+		Draw_Rect( cx + 20, cy - 1, 70, 2, ink );
+		Draw_Rect( cx - 1, cy - 90, 2, 70, ink );
+		Draw_Rect( cx - 1, cy + 20, 2, 70, ink );
+		Draw_Rect( cx - 1.5f, cy - 1.5f, 3, 3, ink );
+	} else if ( g == GUN_40 ) {
+		Draw_Rect( cx - 46, cy - 1, 36, 2, ink );
+		Draw_Rect( cx + 10, cy - 1, 36, 2, ink );
+		Draw_Rect( cx - 1, cy - 46, 2, 36, ink );
+		Draw_Rect( cx - 1, cy + 10, 2, 36, ink );
+		for ( i = 1 ; i <= 3 ; i++ ) {
+			Draw_Rect( cx - 6, cy + 14 + i * 9, 12, 1, ink );
+		}
+	} else {
+		for ( i = -1 ; i <= 1 ; i += 2 ) {
+			Draw_Rect( cx + i * 26 - 1, cy - 18, 2, 36, ink );
+			Draw_Rect( cx + i * 26 - ( i < 0 ? 0 : 9 ), cy - 18, 10, 2, ink );
+			Draw_Rect( cx + i * 26 - ( i < 0 ? 0 : 9 ), cy + 16, 10, 2, ink );
+		}
+		Draw_Rect( cx - 1, cy - 1, 2, 2, ink );
+	}
+	// who is who on the ground
+	for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
+		cent = &cg_entities[cg.snap->entities[i].number];
+		if ( cent->currentState.eType != ET_PLAYER || ( cent->currentState.eFlags & EF_DEAD )
+			|| cent->currentState.clientNum == cg.snap->ps.clientNum ) {
+			continue;
+		}
+		VectorCopy( cent->lerpOrigin, p );
+		if ( !Project( p, &x, &y ) ) {
+			continue;
+		}
+		if ( CG_IsFriend( cent->currentState.clientNum ) ) {
+			Draw_Rect( x - 5, y - 5, 10, 2, colGreen );
+			Draw_Rect( x - 5, y + 3, 10, 2, colGreen );
+			Draw_Rect( x - 5, y - 3, 2, 6, colGreen );
+			Draw_Rect( x + 3, y - 3, 2, 6, colGreen );
+		} else {
+			Draw_Rect( x - 2, y - 14, 4, 4, colRed );
+		}
+	}
+	// your own body is down there too
+	VectorCopy( cg.predicted.origin, p );
+	if ( Project( p, &x, &y ) ) {
+		Draw_Text( x, y - 16, 10, colYellow, "YOU", 1 );
+		Draw_Rect( x - 2, y - 2, 4, 4, colYellow );
+	}
+
+	Draw_Head( 24, 24, 20, colWhite, "AC-130", 0 );
+	Draw_Text( 24, 50, 14, colWhite, va( "%i s", cg.snap->ps.ammo[HL_GUNSHIP_TIME] ), 0 );
+	for ( i = 0 ; i < NUM_SHIP_GUNS ; i++ ) {
+		Draw_Text( 24, 396 + i * 18, 13, i == g ? colYellow : colDim, va( "[%i]  %s", i + 1, names[i] ), 0 );
+	}
+	f = cg.acCooldown > 300 ? (float)( cg.acReady - cg.time ) / cg.acCooldown : 0;
+	if ( f > 0 && f <= 1 ) {
+		Draw_Text( cx, 340, 11, colWhite, "RELOADING", 1 );
+		Draw_Rect( cx - 40, 356, 80, 3, colPanel );
+		Draw_Rect( cx - 40, 356, 80 * ( 1 - f ), 3, colYellow );
+	}
+}
+
 static void KillcamOverlay( void ) {
 	clientInfo_t	*ci = &cgs.clients[cg.kcKiller];
 	float			cx = scr_w / 2, w, left;
 
 	if ( cg.kcWeapon == WP_SNIPER && cg.kcAds > 0.9f ) {
 		Scope();
+	} else if ( cg.kcAds > 0.8f && cg.kcAtt == ATT_REDDOT ) {
+		Draw_Tinted( cx - 4, 236, 8, 8, media.dot, colWhite );
+	} else if ( cg.kcAds > 0.8f && cg.kcAtt == ATT_ACOG ) {
+		AcogReticle( cx, 240 );
 	}
 	Draw_Rect( 0, 0, scr_w, 52, colBlack );
 	Draw_Rect( 0, 408, scr_w, 72, colBlack );
@@ -541,6 +701,17 @@ void CG_DrawHud( void ) {
 		KillcamOverlay();
 		return;
 	}
+	Moab();
+	if ( CG_Gunship() ) {
+		GunshipHud();
+		HitMarker();
+		Feeds();
+		Popups();
+		if ( cg.centerTime && cg.time - cg.centerTime < 3000 && cg.time >= cg.centerTime ) {
+			Draw_Text( scr_w / 2, 62, 15, colWhite, cg.centerText, 1 );
+		}
+		return;
+	}
 	DamageFeedback();
 	NameTags();
 	if ( !cg.showScores ) {
@@ -560,6 +731,8 @@ void CG_DrawHud( void ) {
 		Compass();
 		Feeds();
 		Announcements();
+		Streaks();
+		Popups();
 	}
 	if ( cg.centerTime && cg.time - cg.centerTime < 3000 && cg.time >= cg.centerTime ) {
 		Draw_Text( scr_w / 2, 62, 15, colWhite, cg.centerText, 1 );

@@ -3,7 +3,7 @@
 #include "../shared/bg_public.h"
 #include "../q3/cg_public.h"
 
-typedef struct { float muzzle[2], sight[2], hip[3], eye; } weaponData_t;
+typedef struct { float muzzle[2], sight[2], hip[3], eye, dot[2], acog[2]; } weaponData_t;
 extern const weaponData_t weaponData[WP_NUM_WEAPONS];
 
 typedef struct {
@@ -89,7 +89,7 @@ typedef struct {
 	char		xpReason[32];
 	int			rankTime;				// last promotion
 	int			levelTime, lastLevel;	// Gun Game level up
-	int			kcState, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcWeapon;
+	int			kcState, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcShot, kcAtt, kcWeapon;
 	float		kcAds;
 	char		killText[64];
 	int			oldHits;
@@ -99,6 +99,13 @@ typedef struct {
 	float		shake;
 	int			deathTime;
 	vec3_t		muzzleWorld;
+
+	int			held[NUM_STREAKS], streak;
+	int			earnedTime, earned;			// "air strike ready" popup
+	int			unlockTime;					// challenge popup
+	char		unlockTitle[64], unlockText[64];
+	int			moabAt, moabPlayed;			// server time the MOAB lands
+	int			acGun, acReady, acCooldown;	// AC-130 weapon and reload
 
 	qboolean	showScores;
 	int			scoresRequested;
@@ -129,6 +136,10 @@ typedef struct {
 	qhandle_t	head, torsoCloth, torsoGear, pelvis, uleg, lleg, boot, uarm, farm, band;
 	qhandle_t	nade;
 	qhandle_t	skinRed, skinBlue, skinFfa[2];
+	qhandle_t	att[WP_NUM_WEAPONS][NUM_ATTACHMENTS];	// [0] is the iron sights
+	qhandle_t	skin[WP_NUM_WEAPONS][NUM_CAMOS][2];		// third person, first person
+	qhandle_t	jet, heli, rotor, thermal;
+	sfxHandle_t	silenced[WP_NUM_WEAPONS], thunk, heliLoop, jetPass, siren, nuke, ship[NUM_SHIP_GUNS];
 	qhandle_t	bandRed, bandBlue;
 	qhandle_t	tracer, spark, smoke, flash, blood, fire, hole, scorch, shadow, dot, vignette, scope, arrow, hitmark;
 	sfxHandle_t	fire_s[WP_NUM_WEAPONS];
@@ -141,6 +152,7 @@ extern centity_t	cg_entities[MAX_GENTITIES];
 extern media_t		media;
 extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
 extern vmCvar_t		cg_killcam, cg_xp, cg_prestige;
+extern vmCvar_t		cg_progress[LAST_GUN - FIRST_GUN + 1], cg_streaks;
 
 const char	*CG_ConfigString( int index );
 void		CG_Printf( const char *fmt, ... );
@@ -158,6 +170,8 @@ void		CG_KillcamStart( int killer, int mod );
 qboolean	CG_KillcamActive( void );
 void		CG_DrawKillcam( void );
 void		CG_AddSoldier( centity_t *cent );
+void		CG_AddGun( refEntity_t *gun, int weapon, int att, int camo, int view );
+qboolean	CG_Gunship( void );
 void		CG_Tracer( const vec3_t start, const vec3_t end );
 void		CG_AddEffects( void );
 void		CG_ClearEffects( void );

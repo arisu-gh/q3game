@@ -194,8 +194,8 @@ def icons():
         finish(prestige_icon(n), 'gfx/rank/p%02d.tga' % n)
 
 # ---------------------------------------------------------------- weapon pictures from the models
-def weapon_picture(name, W=512, H=256):
-    b = open(os.path.join(OUT, 'models', 'w_%s.md3' % name), 'rb').read()
+def md3_tris(model):
+    b = open(os.path.join(OUT, 'models', model + '.md3'), 'rb').read()
     count, o = struct.unpack_from('<i', b, 84)[0], struct.unpack_from('<i', b, 100)[0]
     tris = []
     for _ in range(count):
@@ -205,6 +205,13 @@ def weapon_picture(name, W=512, H=256):
         shader = b[o + osh:o + osh + 64].split(b'\0')[0].decode()
         tris += [(v[i], shader) for i in t]
         o += oe
+    return tris
+
+def weapon_picture(name, key=None, suffix='', W=512, H=256):
+    tris = md3_tris('w_' + name)
+    for extra in ([key] if key else []) + ([] if key in ('dot', 'acog') else ['irons']):
+        if os.path.exists(os.path.join(OUT, 'models', 'a_%s_%s.md3' % (name, extra))):
+            tris += md3_tris('a_%s_%s' % (name, extra))
     pts = np.concatenate([t for t, _ in tris])
     lo, hi = pts.min(0), pts.max(0)
     # one scale for every gun keeps a pistol smaller than a rifle
@@ -224,7 +231,7 @@ def weapon_picture(name, W=512, H=256):
             base = tuple(int(c * 0.7) for c in base)
         d.polygon([((W / 2 + (v[0] - (lo[0] + hi[0]) / 2) * k) * S, (H / 2 - (v[2] - (lo[2] + hi[2]) / 2) * k) * S)
                    for v in t], fill=tuple(int(c * lum) for c in base) + (255,))
-    im.resize((W, H), Image.LANCZOS).save(out('gfx/menu/w_%s.tga' % name))
+    im.resize((W, H), Image.LANCZOS).save(out('gfx/menu/w_%s%s.tga' % (name, suffix)))
 
 def build(root, font_header):
     global OUT
@@ -234,3 +241,7 @@ def build(root, font_header):
     icons()
     for w in ('knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum'):
         weapon_picture(w)
+        # in ATT_ order, so the menu can ask for w_<gun>_<n>
+        for i, key in enumerate((None, 'dot', 'sil', 'grip', 'ext', 'acog', 'gl')):
+            if key and os.path.exists(os.path.join(OUT, 'models', 'a_%s_%s.md3' % (w, key))):
+                weapon_picture(w, key, '_%d' % i)

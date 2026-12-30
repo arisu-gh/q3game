@@ -32,7 +32,7 @@ int trap_GetConfigString( int index, char *buff, int buffsize );
 
 #include "../shared/hl_draw.h"
 
-enum { M_NONE, M_MAIN, M_PLAY, M_JOIN, M_LOADOUT, M_SETTINGS, M_CONTROLS, M_INGAME, M_BARRACKS };
+enum { M_NONE, M_MAIN, M_PLAY, M_JOIN, M_LOADOUT, M_SETTINGS, M_CONTROLS, M_INGAME, M_BARRACKS, M_CHALLENGES };
 
 static int			menu, parentMenu;
 static float		mx = 320, my = 240;
@@ -146,6 +146,15 @@ static void UI_Init( void ) {
 	trap_Cvar_Register( &v, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "cg_killcam", "1", CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "hl_loadout", bg_classDefaults[0], CVAR_USERINFO | CVAR_ARCHIVE );
+	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
+		trap_Cvar_Register( &v, va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
+	}
+	// saved configs from before killstreaks need the new keys
+	trap_Cvar_Register( &v, "hl_binds", "0", CVAR_ARCHIVE );
+	if ( v.integer < 2 ) {
+		trap_Cmd_ExecuteText( EXEC_APPEND, "bind 4 \"streak 1\"; bind 5 \"streak 2\"; bind 6 \"streak 3\"; bind 7 \"streak 4\"; "
+			"bind b \"+button10\"; bind MOUSE3 \"+button10\"; set hl_binds 2\n" );
+	}
 	Q_strncpyz( address, "127.0.0.1", sizeof( address ) );
 }
 
@@ -327,13 +336,14 @@ static void RankCard( float x, float y ) {
 static void MainMenu( void ) {
 	Draw_Head( 56, 52, 72, colTitle, "HARDLINE", 0 );
 	Draw_Font( 59, 144, 14, colOlive, "MULTIPLAYER", 0, shd_body, font_body_w, 7 );
-	if ( Item( 0, 180, 340, 29, 58, "Start Game", qfalse, "Play Free-for-All, Team Deathmatch or Gun Game against bots." ) ) SetMenu( M_PLAY );
-	if ( Item( 0, 210, 340, 29, 58, "Join Server", qfalse, "Connect to a game by address." ) ) SetMenu( M_JOIN );
-	if ( Item( 0, 240, 340, 29, 58, "Create a Class", qfalse, "Choose your weapons and perk." ) ) SetMenu( M_LOADOUT );
-	if ( Item( 0, 270, 340, 29, 58, "Barracks", qfalse, "Your rank, XP and prestige." ) ) SetMenu( M_BARRACKS );
-	if ( Item( 0, 300, 340, 29, 58, "Options", qfalse, "Video, sound and mouse settings." ) ) SetMenu( M_SETTINGS );
-	if ( Item( 0, 330, 340, 29, 58, "Controls", qfalse, "Key bindings." ) ) SetMenu( M_CONTROLS );
-	if ( Item( 0, 376, 340, 29, 58, "Quit", qfalse, "Leave the game." ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
+	if ( Item( 0, 180, 340, 27, 58, "Start Game", qfalse, "Play Free-for-All, Team Deathmatch or Gun Game against bots." ) ) SetMenu( M_PLAY );
+	if ( Item( 0, 208, 340, 27, 58, "Join Server", qfalse, "Connect to a game by address." ) ) SetMenu( M_JOIN );
+	if ( Item( 0, 236, 340, 27, 58, "Create a Class", qfalse, "Choose your weapons, attachments, camos and perk." ) ) SetMenu( M_LOADOUT );
+	if ( Item( 0, 264, 340, 27, 58, "Challenges", qfalse, "Kills unlock attachments, headshots unlock camos." ) ) SetMenu( M_CHALLENGES );
+	if ( Item( 0, 292, 340, 27, 58, "Barracks", qfalse, "Your rank, XP and prestige." ) ) SetMenu( M_BARRACKS );
+	if ( Item( 0, 320, 340, 27, 58, "Options", qfalse, "Video, sound and mouse settings." ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 348, 340, 27, 58, "Controls", qfalse, "Key bindings." ) ) SetMenu( M_CONTROLS );
+	if ( Item( 0, 390, 340, 27, 58, "Quit", qfalse, "Leave the game." ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
 	RankCard( scr_w - 210, 440 );
 }
 
@@ -397,12 +407,62 @@ static void StatBar( float x, float y, float w, const char *label, float frac ) 
 	}
 }
 
+static void Progress( int weapon, int *kills, int *heads ) {
+	BG_ParseProgress( CvarString( va( "hl_w%i", weapon ) ), kills, heads );
+}
+
+static void Swatch( float x, float y, float w, float h, int camo ) {
+	if ( camo ) {
+		Draw_Tinted( x, y, w, h, trap_R_RegisterShaderNoMip( va( "textures/models/gc_%s", bg_camoFiles[camo] ) ), colWhite );
+	}
+}
+
+// the next or previous thing this gun has unlocked
+static int CycleAttachment( int weapon, int att, int dir ) {
+	int		i, kills, heads, need;
+
+	Progress( weapon, &kills, &heads );
+	for ( i = 0 ; i < NUM_ATTACHMENTS ; i++ ) {
+		att = ( att + dir + NUM_ATTACHMENTS ) % NUM_ATTACHMENTS;
+		need = BG_AttachKills( weapon, att );
+		if ( need >= 0 && kills >= need ) {
+			return att;
+		}
+	}
+	return ATT_NONE;
+}
+
+static int CycleCamo( int weapon, int camo, int dir ) {
+	int		i, kills, heads;
+
+	Progress( weapon, &kills, &heads );
+	for ( i = 0 ; i < NUM_CAMOS ; i++ ) {
+		camo = ( camo + dir + NUM_CAMOS ) % NUM_CAMOS;
+		if ( heads >= bg_camoHeads[camo] ) {
+			return camo;
+		}
+	}
+	return 0;
+}
+
+// a narrow "< value >" picker under the class columns
+static int Picker( float x, float y, float w, const char *value ) {
+	int		d = 0;
+
+	if ( Button( x, y, 20, 21, "<", qfalse ) ) d = -1;
+	if ( Button( x + w - 20, y, 20, 21, ">", qfalse ) ) d = 1;
+	Draw_Rect( x + 22, y, w - 44, 21, colPanel );
+	Draw_Text( x + w / 2, y + 4, 12, colWhite, value, 1 );
+	return d;
+}
+
 static void LoadoutMenu( void ) {
-	int						i, p, s, perk, sel, d;
-	char					cur[32];
-	float					px, pw, cw, y;
+	int						i, sel, d, slot, kills, heads, next, need, mag;
+	char					cur[48];
+	float					px, pw, cw, y, iw;
 	static int				shown;		// weapon in the details panel
 	const weaponDef_t		*w;
+	loadout_t				l;
 
 	Title( "CREATE A CLASS" );
 	sel = (int)trap_Cvar_VariableValue( "hl_class" ) % NUM_CLASSES;
@@ -413,7 +473,7 @@ static void LoadoutMenu( void ) {
 		}
 	}
 	Q_strncpyz( cur, CvarString( va( "hl_class%i", editClass + 1 ) ), sizeof( cur ) );
-	BG_ParseLoadout( cur, &p, &s, &perk );
+	BG_ParseLoadout( cur, &l );
 
 	// the details panel moves left and narrows on 4:3 screens
 	px = scr_w < 760 ? 366 : 440;
@@ -421,51 +481,151 @@ static void LoadoutMenu( void ) {
 	pw = scr_w - px - 14;
 	if ( pw > 373 ) pw = 373;
 
-	Draw_Text( 207, 100, 10, colOlive, "PRIMARY", 0 );
+	Draw_Text( 207, 94, 10, colOlive, "PRIMARY", 0 );
 	for ( i = 0 ; i < NUM_PRIMARIES ; i++ ) {
-		if ( Button( 207, 112 + i * 23, cw, 21, bg_weapons[bg_primaries[i]].name, i == p ) ) { p = i; shown = bg_primaries[i]; }
+		if ( Button( 207, 106 + i * 22, cw, 20, bg_weapons[bg_primaries[i]].name, i == l.primary ) ) {
+			if ( i != l.primary ) {
+				l.att[0] = ATT_NONE;
+				l.camo[0] = 0;
+			}
+			l.primary = i;
+			shown = bg_primaries[i];
+		}
 	}
-	Draw_Text( 207, 233, 10, colOlive, "SIDEARM", 0 );
+	Draw_Text( 207, 219, 10, colOlive, "SIDEARM", 0 );
 	for ( i = 0 ; i < NUM_SECONDARIES ; i++ ) {
-		if ( Button( 207, 245 + i * 23, cw, 21, bg_weapons[bg_secondaries[i]].name, i == s ) ) { s = i; shown = bg_secondaries[i]; }
+		if ( Button( 207, 231 + i * 22, cw, 20, bg_weapons[bg_secondaries[i]].name, i == l.secondary ) ) {
+			if ( i != l.secondary ) {
+				l.att[1] = ATT_NONE;
+				l.camo[1] = 0;
+			}
+			l.secondary = i;
+			shown = bg_secondaries[i];
+		}
 	}
-	Draw_Text( 207, 297, 10, colOlive, "PERK", 0 );
-	d = 0;
-	if ( Button( 207, 309, 20, 21, "<", qfalse ) ) d = -1;
-	if ( Button( 207 + cw - 20, 309, 20, 21, ">", qfalse ) ) d = 1;
-	perk = ( perk + d + NUM_PERKS ) % NUM_PERKS;
-	Draw_Rect( 229, 309, cw - 44, 21, colPanel );
-	Draw_Text( 207 + cw / 2, 313, 13, colWhite, bg_perkNames[perk], 1 );
+	if ( shown != bg_primaries[l.primary] && shown != bg_secondaries[l.secondary] ) {
+		shown = bg_primaries[l.primary];
+	}
+	slot = shown == bg_secondaries[l.secondary];
+	Progress( shown, &kills, &heads );
 
-	if ( !shown ) shown = bg_primaries[p];
+	Draw_Text( 207, 279, 10, colOlive, "ATTACHMENT", 0 );
+	d = Picker( 207, 290, cw, bg_attNames[l.att[slot]] );
+	if ( d ) l.att[slot] = CycleAttachment( shown, l.att[slot], d );
+	Draw_Text( 207, 314, 10, colOlive, "CAMO", 0 );
+	d = Picker( 207, 325, cw, bg_camoNames[l.camo[slot]] );
+	if ( d ) l.camo[slot] = CycleCamo( shown, l.camo[slot], d );
+	Swatch( 232, 329, 13, 13, l.camo[slot] );
+	Draw_Text( 207, 349, 10, colOlive, "PERK", 0 );
+	d = Picker( 207, 360, cw, bg_perkNames[l.perk] );
+	l.perk = ( l.perk + d + NUM_PERKS ) % NUM_PERKS;
+
 	w = &bg_weapons[shown];
-	Draw_Rect( px, 100, pw, 313, colPanel );
-	Draw_Rect( px, 100, pw, 1, colLine );
+	mag = BG_MagSize( shown, l.att[slot] );
+	Draw_Rect( px, 94, pw, 319, colPanel );
+	Draw_Rect( px, 94, pw, 1, colLine );
 	Draw_Rect( px, 413, pw, 1, colLine );
-	Draw_Head( px + 16, 108, 23, colTitle, w->name, 0 );
-	Draw_Text( px + 16, 137, 11, colDim, va( "%i rounds  -  %s", w->mag, w->automatic ? "automatic" : "semi-automatic" ), 0 );
-	Draw_Tinted( px + 12, 152, pw - 24, ( pw - 24 ) / 2 > 150 ? 150 : ( pw - 24 ) / 2,
-		trap_R_RegisterShaderNoMip( va( "gfx/menu/w_%s", w->file ) ), colWhite );
-	y = 318;
+	Draw_Head( px + 16, 102, 23, colTitle, w->name, 0 );
+	Draw_Text( px + 16, 131, 11, colDim, va( "%i rounds  -  %s", mag, w->automatic ? "automatic" : "semi-automatic" ), 0 );
+	iw = pw - 24 > 264 ? 264 : pw - 24;
+	Draw_Tinted( px + ( pw - iw ) / 2, 144, iw, iw / 2, trap_R_RegisterShaderNoMip(
+		l.att[slot] ? va( "gfx/menu/w_%s_%i", w->file, l.att[slot] ) : va( "gfx/menu/w_%s", w->file ) ), colWhite );
+	Swatch( px + pw - 44, 104, 28, 28, l.camo[slot] );
+
+	// what this gun is working towards
+	next = -1;
+	need = 0;
+	for ( i = 1 ; i < NUM_ATTACHMENTS ; i++ ) {
+		d = BG_AttachKills( shown, i );
+		if ( d > kills && ( next < 0 || d < need ) ) {
+			next = i;
+			need = d;
+		}
+	}
+	Draw_Text( px + 16, 281, 11, next < 0 ? colYellow : colText, next < 0 ? va( "All attachments unlocked  -  %i kills", kills )
+		: va( "%s: %i / %i kills", bg_attNames[next], kills, need ), 0 );
+	for ( i = 1 ; i < NUM_CAMOS && bg_camoHeads[i] <= heads ; i++ ) {
+	}
+	Draw_Text( px + 16, 295, 11, i == NUM_CAMOS ? colYellow : colText, i == NUM_CAMOS ? va( "All camos unlocked  -  %i headshots", heads )
+		: va( "%s camo: %i / %i headshots", bg_camoNames[i], heads, bg_camoHeads[i] ), 0 );
+
+	y = 316;
 	StatBar( px + 16, y, pw - 32, "Damage", w->damage * w->pellets / 126.0f );
 	StatBar( px + 16, y + 14, pw - 32, "Fire rate", 72.0f / w->fireMsec );
-	StatBar( px + 16, y + 28, pw - 32, "Range", w->farRange / 3600.0f );
-	StatBar( px + 16, y + 42, pw - 32, "Control", 1 - w->kickPitch / 4.5f );
+	StatBar( px + 16, y + 28, pw - 32, "Range", w->farRange * ( l.att[slot] == ATT_SILENCER ? 0.7f : 1.0f ) / 3600.0f );
+	StatBar( px + 16, y + 42, pw - 32, "Control", 1 - w->kickPitch * ( l.att[slot] == ATT_GRIP ? 0.62f : 1.0f ) / 4.5f );
 	StatBar( px + 16, y + 56, pw - 32, "Mobility", ( w->moveScale - 0.82f ) * 4 );
-	Draw_Text( px + 16, 394, 11, colText, va( "%s: %s", bg_perkNames[perk], bg_perkDesc[perk] ), 0 );
+	Draw_Text( px + 16, 394, 11, colText, va( "%s: %s", bg_perkNames[l.perk], bg_perkDesc[l.perk] ), 0 );
 
-	Com_sprintf( cur, sizeof( cur ), "%i %i %i", p, s, perk );
+	Com_sprintf( cur, sizeof( cur ), "%i %i %i %i %i %i %i", l.primary, l.secondary, l.perk,
+		l.att[0], l.att[1], l.camo[0], l.camo[1] );
 	trap_Cvar_Set( va( "hl_class%i", editClass + 1 ), cur );
 	if ( sel == editClass ) {
 		trap_Cvar_Set( "hl_loadout", cur );
 	}
-	hint = "Every class carries a knife and frags. Changes apply on your next spawn.";
+	hint = l.att[slot] ? bg_attDesc[l.att[slot]] : "Every class carries a knife and frags. Changes apply on your next spawn.";
 
 	if ( Item( 0, 352, 200, 28, 40, sel == editClass ? "Equipped" : "Equip Class", qfalse, NULL ) ) {
 		trap_Cvar_Set( "hl_class", va( "%i", editClass ) );
 		trap_Cvar_Set( "hl_loadout", cur );
 		if ( parentMenu == M_NONE ) SetMenu( M_NONE );
 	}
+}
+
+// every gun's unlock ladder
+static void ChallengesMenu( void ) {
+	static int	gun = FIRST_GUN;
+	int			i, kills, heads, need;
+	float		x, y, w;
+
+	Title( "CHALLENGES" );
+	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
+		if ( Item( 0, 106 + ( i - FIRST_GUN ) * 29, 200, 28, 40, bg_weapons[i].name, i == gun, NULL ) ) {
+			gun = i;
+		}
+	}
+	Progress( gun, &kills, &heads );
+	w = scr_w - 228;
+	if ( w > 590 ) w = 590;
+	x = 214;
+	Draw_Rect( x, 94, w, 320, colPanel );
+	Draw_Head( x + 14, 101, 19, colTitle, bg_weapons[gun].name, 0 );
+	Draw_Text( x + w - 14, 106, 11, colText, va( "%i kills   -   %i headshots", kills, heads ), 2 );
+
+	Draw_Text( x + 14, 130, 10, colOlive, "ATTACHMENTS  -  KILLS", 0 );
+	y = 144;
+	for ( i = 1 ; i < NUM_ATTACHMENTS ; i++ ) {
+		need = BG_AttachKills( gun, i );
+		if ( need < 0 ) {
+			continue;
+		}
+		Draw_Text( x + 14, y, 12, kills >= need ? colWhite : colDim, bg_attNames[i], 0 );
+		Draw_Text( x + w / 2 - 14, y, 11, kills >= need ? colYellow : colDim,
+			kills >= need ? "Unlocked" : va( "%i / %i", kills, need ), 2 );
+		Draw_Rect( x + 14, y + 16, w / 2 - 28, 3, colBlack );
+		Draw_Rect( x + 14, y + 16, ( w / 2 - 28 ) * ( kills >= need ? 1.0f : (float)kills / need ), 3, colYellow );
+		y += 27;
+	}
+
+	Draw_Text( x + w / 2 + 6, 130, 10, colOlive, "CAMOS  -  HEADSHOTS", 0 );
+	y = 144;
+	for ( i = 1 ; i < NUM_CAMOS ; i++ ) {
+		need = bg_camoHeads[i];
+		Swatch( x + w / 2 + 6, y, 22, 20, i );
+		Draw_Text( x + w / 2 + 34, y, 12, heads >= need ? colWhite : colDim, bg_camoNames[i], 0 );
+		Draw_Text( x + w - 14, y, 11, heads >= need ? colYellow : colDim,
+			heads >= need ? "Unlocked" : va( "%i / %i", heads, need ), 2 );
+		Draw_Rect( x + w / 2 + 34, y + 16, w / 2 - 48, 3, colBlack );
+		Draw_Rect( x + w / 2 + 34, y + 16, ( w / 2 - 48 ) * ( heads >= need ? 1.0f : (float)heads / need ), 3, colYellow );
+		y += 27;
+	}
+
+	Draw_Text( x + 14, 318, 10, colOlive, "KILLSTREAKS  -  KILLS IN ONE LIFE", 0 );
+	for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
+		Draw_Text( x + 14, 332 + i * 15, 12, colText, va( "%i   %s   [key %i]", bg_streakKills[i], bg_streakNames[i], 4 + i ), 0 );
+	}
+	Draw_Text( x + 14, 397, 10, colDim, "Streaks are kept until you use them. Their kills count too.", 0 );
+	hint = va( "Each attachment or camo unlocked is worth %i XP.", CHALLENGE_XP );
 }
 
 static void BarracksMenu( void ) {
@@ -607,15 +767,16 @@ static void ControlsMenu( void ) {
 		{ "Move", "W A S D" }, { "Sprint", "Shift" }, { "Jump / Crouch", "Space / Ctrl or C" },
 		{ "Fire", "Mouse 1" }, { "Aim down sights", "Mouse 2" }, { "Reload", "R" },
 		{ "Frag grenade", "G" }, { "Quick melee", "V or F" }, { "Primary / Secondary / Knife", "1 / 2 / 3" },
-		{ "Swap weapon", "Q or wheel" }, { "Loadouts", "L" }, { "Scoreboard", "Tab" }, { "Chat", "T" }
+		{ "Swap weapon", "Q or wheel" }, { "Loadouts", "L" }, { "Scoreboard", "Tab" }, { "Chat", "T" },
+		{ "Killstreaks", "4 / 5 / 6 / 7" }, { "Grenade launcher", "B or Mouse 3" }, { "AC-130 cannons", "1 / 2 / 3 or wheel" }
 	};
 	int		i;
 
 	Title( "CONTROLS" );
-	for ( i = 0 ; i < 13 ; i++ ) {
-		Draw_Rect( 40, 94 + i * 21, 380, 19, colPanel );
-		Draw_Text( 48, 96 + i * 21, 13, colDim, rows[i][0], 0 );
-		Draw_Text( 412, 96 + i * 21, 13, colWhite, rows[i][1], 2 );
+	for ( i = 0 ; i < 16 ; i++ ) {
+		Draw_Rect( 40, 92 + i * 20, 380, 18, colPanel );
+		Draw_Text( 48, 94 + i * 20, 12, colDim, rows[i][0], 0 );
+		Draw_Text( 412, 94 + i * 20, 12, colWhite, rows[i][1], 2 );
 	}
 }
 
@@ -638,9 +799,10 @@ static void InGameMenu( void ) {
 	}
 	if ( Item( 0, 250, 280, 28, 40, "Spectate", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team spectator\n" ); SetMenu( M_NONE ); }
 	if ( Item( 0, 280, 280, 28, 40, "Barracks", qfalse, NULL ) ) SetMenu( M_BARRACKS );
-	if ( Item( 0, 310, 280, 28, 40, "Options", qfalse, NULL ) ) SetMenu( M_SETTINGS );
-	if ( Item( 0, 350, 280, 28, 40, "Leave Match", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
-	if ( Item( 0, 380, 280, 28, 40, "Quit Game", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
+	if ( Item( 0, 310, 280, 28, 40, "Challenges", qfalse, NULL ) ) SetMenu( M_CHALLENGES );
+	if ( Item( 0, 340, 280, 28, 40, "Options", qfalse, NULL ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 376, 280, 28, 40, "Leave Match", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
+	if ( Item( 0, 406, 280, 28, 40, "Quit Game", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
 }
 
 // the photo, cropped to the screen's shape
@@ -691,6 +853,7 @@ static void UI_Refresh( int time ) {
 	case M_CONTROLS: ControlsMenu(); break;
 	case M_INGAME: InGameMenu(); break;
 	case M_BARRACKS: BarracksMenu(); break;
+	case M_CHALLENGES: ChallengesMenu(); break;
 	default: break;
 	}
 	if ( menu != M_MAIN && menu != M_INGAME ) {

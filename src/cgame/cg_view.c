@@ -159,13 +159,24 @@ static void AddLocals( void ) {
 	}
 }
 
-static void Explosion( vec3_t origin ) {
+static void Explosion( vec3_t origin, int size ) {
 	int			i;
 	vec3_t		v, p, up, d;
 	float		dist;
 
 	trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, media.explode );
 	VectorClear( v );
+	VectorSet( up, 0, 0, 1 );
+	if ( size && size < 120 ) {		// a small cannon shell
+		Puff( origin, v, 14, 90, 0, 140, media.flash, 1, 0.9f, 0.7f, 1 );
+		for ( i = 0 ; i < 5 ; i++ ) {
+			VectorSet( v, crandom() * 70, crandom() * 70, random() * 90 );
+			Puff( origin, v, 10, 30, -10, 500 + rand() % 400, media.smoke, 0.45f, 0.4f, 0.33f, 0.7f );
+			Puff( origin, v, 1.4f, 0, 800, 300, media.spark, 1, 0.8f, 0.45f, 1 );
+		}
+		ImpactMark( media.scorch, origin, up, 20 );
+		return;
+	}
 	Puff( origin, v, 30, 260, 0, 180, media.flash, 1, 0.9f, 0.7f, 1 );
 	for ( i = 0 ; i < 14 ; i++ ) {
 		VectorSet( v, crandom() * 130, crandom() * 130, random() * 130 );
@@ -181,7 +192,6 @@ static void Explosion( vec3_t origin ) {
 		VectorSet( v, crandom() * 450, crandom() * 450, random() * 500 );
 		Puff( origin, v, 1.6f, 0, 900, 500 + rand() % 400, media.spark, 1, 0.8f, 0.45f, 1 );
 	}
-	VectorSet( up, 0, 0, 1 );
 	ImpactMark( media.scorch, origin, up, 56 );
 	VectorSubtract( origin, cg.predicted.origin, d );
 	dist = VectorLength( d );
@@ -219,6 +229,11 @@ const char *CG_ModName( int mod ) {
 	case MOD_MACHINEGUN: return "M4";
 	case MOD_GRENADE_SPLASH: return "Frag";
 	case MOD_FALLING: return "fell";
+	case MOD_CHAINGUN: return "M203";
+	case MOD_BFG_SPLASH: return "Air Strike";
+	case MOD_ROCKET_SPLASH: return "Helicopter";
+	case MOD_PLASMA_SPLASH: return "AC-130";
+	case MOD_NAIL: return "MOAB";
 	default: return "died";
 	}
 }
@@ -248,7 +263,8 @@ static void Obituary( entityState_t *es ) {
 	}
 	if ( target == cg.snap->ps.clientNum ) {
 		cg.deathTime = cg.time;
-		if ( attacker != target ) {
+		if ( attacker != target && es->eventParm != MOD_BFG_SPLASH && es->eventParm != MOD_ROCKET_SPLASH
+			&& es->eventParm != MOD_PLASMA_SPLASH && es->eventParm != MOD_NAIL ) {
 			CG_KillcamStart( attacker, es->eventParm );
 		}
 		if ( attacker >= 0 && attacker < MAX_CLIENTS && attacker != target ) {
@@ -270,6 +286,10 @@ static void BulletImpact( entityState_t *es, vec3_t end, qboolean flesh ) {
 	if ( es->weapon != WP_KNIFE && cg_tracers.integer ) {
 		if ( shooter == cg.snap->ps.clientNum ) {
 			VectorCopy( cg.muzzleWorld, start );
+		} else if ( shooter >= MAX_CLIENTS ) {		// the helicopter's gun
+			VectorCopy( cg_entities[shooter].lerpOrigin, start );
+			start[2] -= 14;
+			trap_S_StartSound( start, shooter, CHAN_WEAPON, media.fire_s[WP_LMG] );
 		} else {
 			cent = &cg_entities[shooter];
 			VectorCopy( cent->lerpOrigin, start );
@@ -340,9 +360,16 @@ void CG_EntityEvent( centity_t *cent, int event, int parm, vec3_t origin ) {
 		break;
 	case EV_FIRE_WEAPON:
 		if ( es->weapon > 0 && es->weapon < WP_GRENADE ) {
-			trap_S_StartSound( NULL, es->number, CHAN_WEAPON, media.fire_s[es->weapon] );
-			cent->muzzleTime = cg.time;
+			if ( es->modelindex == ATT_SILENCER ) {
+				trap_S_StartSound( NULL, es->number, CHAN_WEAPON, media.silenced[es->weapon] );
+			} else {
+				trap_S_StartSound( NULL, es->number, CHAN_WEAPON, media.fire_s[es->weapon] );
+				cent->muzzleTime = cg.time;
+			}
 		}
+		break;
+	case EV_USE_ITEM0:
+		trap_S_StartSound( NULL, es->number, CHAN_WEAPON, media.thunk );
 		break;
 	case EV_RELOAD:
 		trap_S_StartSound( NULL, es->number, CHAN_ITEM, media.reload );
@@ -360,7 +387,7 @@ void CG_EntityEvent( centity_t *cent, int event, int parm, vec3_t origin ) {
 		BulletImpact( es, origin, qfalse );
 		break;
 	case EV_MISSILE_MISS:
-		Explosion( origin );
+		Explosion( origin, es->generic1 );
 		break;
 	case EV_GRENADE_BOUNCE:
 		trap_S_StartSound( origin, es->number, CHAN_AUTO, media.bounce );
@@ -403,13 +430,21 @@ void CG_PlayerEvent( int event, int parm ) {
 		break;
 	case EV_FIRE_WEAPON:
 		if ( w > 0 && w < WP_GRENADE ) {
-			trap_S_StartSound( NULL, num, CHAN_WEAPON, media.fire_s[w] );
-			cg.muzzleTime = cg.time;
+			if ( BG_Attachment( &cg.predicted, w ) == ATT_SILENCER ) {
+				trap_S_StartSound( NULL, num, CHAN_WEAPON, media.silenced[w] );
+			} else {
+				trap_S_StartSound( NULL, num, CHAN_WEAPON, media.fire_s[w] );
+				cg.muzzleTime = cg.time;
+			}
 			cg.kick += w == WP_SHOTGUN || w == WP_SNIPER || w == WP_MAGNUM ? 1.8f : 0.7f;
 			if ( cg.kick > 2.5f ) {
 				cg.kick = 2.5f;
 			}
 		}
+		break;
+	case EV_USE_ITEM0:
+		trap_S_StartSound( NULL, num, CHAN_WEAPON, media.thunk );
+		cg.kick = 2.5f;
 		break;
 	case EV_NOAMMO:
 		trap_S_StartSound( NULL, num, CHAN_WEAPON, media.empty );
@@ -452,9 +487,33 @@ static void Attach( refEntity_t *out, const vec3_t origin, vec3_t axis[3], float
 	MatrixMultiply( local, axis, out->axis );
 }
 
+qboolean CG_Gunship( void ) {
+	return cg.snap && ( cg.predicted.stats[STAT_FLAGS] & FLAG_GUNSHIP ) && cg.predicted.stats[STAT_HEALTH] > 0;
+}
+
+// a gun with its sights, attachment and camo
+void CG_AddGun( refEntity_t *gun, int weapon, int att, int camo, int view ) {
+	refEntity_t		part;
+
+	if ( camo > 0 && camo < NUM_CAMOS ) {
+		gun->customSkin = media.skin[weapon][camo][view];
+	}
+	trap_R_AddRefEntityToScene( gun );
+	part = *gun;
+	part.customSkin = 0;
+	if ( att != ATT_REDDOT && att != ATT_ACOG && media.att[weapon][0] ) {
+		part.hModel = media.att[weapon][0];
+		trap_R_AddRefEntityToScene( &part );
+	}
+	if ( att > 0 && att < NUM_ATTACHMENTS && media.att[weapon][att] ) {
+		part.hModel = media.att[weapon][att];
+		trap_R_AddRefEntityToScene( &part );
+	}
+}
+
 static void AddPart( refEntity_t *re, qhandle_t model, qhandle_t shader, const vec3_t light ) {
 	re->hModel = model;
-	re->customShader = shader;
+	re->customShader = CG_Gunship() ? media.thermal : shader;
 	re->renderfx = RF_LIGHTING_ORIGIN | RF_MINLIGHT;
 	VectorCopy( light, re->lightingOrigin );
 	trap_R_AddRefEntityToScene( re );
@@ -592,7 +651,11 @@ void CG_AddSoldier( centity_t *cent ) {
 	w = es->weapon;
 	if ( !dead && w > 0 && w < WP_GRENADE ) {
 		Attach( &part, torso.origin, torso.axis, 9.5f, -2.8f, 12.5f, pitch * 0.55f - 3, 0, 0 );
-		AddPart( &part, media.wweap[w], 0, light );
+		part.hModel = media.wweap[w];
+		part.customShader = CG_Gunship() ? media.thermal : 0;
+		part.renderfx = RF_LIGHTING_ORIGIN | RF_MINLIGHT;
+		VectorCopy( light, part.lightingOrigin );
+		CG_AddGun( &part, w, es->modelindex, es->modelindex2, 0 );
 		if ( cg.time - cent->muzzleTime < 50 && w != WP_KNIFE ) {
 			memset( &root, 0, sizeof( root ) );
 			root.reType = RT_SPRITE;
@@ -684,6 +747,26 @@ static void AddEntities( void ) {
 				continue;
 			}
 			CG_AddSoldier( cent );
+		} else if ( cent->currentState.eType == ET_GENERAL && cent->currentState.modelindex ) {
+			memset( &re, 0, sizeof( re ) );
+			re.hModel = cent->currentState.modelindex == PROP_JET ? media.jet : media.heli;
+			VectorCopy( cent->lerpOrigin, re.origin );
+			VectorSet( angles, 0, cent->lerpAngles[YAW], 0 );
+			AnglesToAxis( angles, re.axis );
+			re.renderfx = RF_MINLIGHT;
+			trap_R_AddRefEntityToScene( &re );
+			if ( cent->currentState.modelindex == PROP_HELI ) {
+				re.hModel = media.rotor;
+				re.origin[2] += 18;
+				angles[YAW] = cg.time % 360;
+				angles[YAW] *= 3;
+				AnglesToAxis( angles, re.axis );
+				trap_R_AddRefEntityToScene( &re );
+				trap_S_AddLoopingSound( cent->currentState.number, cent->lerpOrigin, vec3_origin, media.heliLoop );
+			} else if ( !cent->muzzleTime || cg.time - cent->muzzleTime > 5000 ) {
+				cent->muzzleTime = cg.time;
+				trap_S_StartLocalSound( media.jetPass, CHAN_AUTO );
+			}
 		} else if ( cent->currentState.eType == ET_MISSILE ) {
 			memset( &re, 0, sizeof( re ) );
 			re.hModel = media.nade;
@@ -723,6 +806,36 @@ static void CalcView( void ) {
 	VectorCopy( ps->viewangles, angles );
 	origin[2] += ps->viewheight;
 
+	if ( CG_Gunship() ) {
+		static const float	zoom[NUM_SHIP_GUNS] = { 62, 40, 24 };
+
+		// glide between snapshots
+		VectorCopy( cg.snap->ps.grapplePoint, origin );
+		if ( cg.nextSnap && ( cg.nextSnap->ps.stats[STAT_FLAGS] & FLAG_GUNSHIP ) ) {
+			f = (float)( cg.time - cg.snap->serverTime ) / ( cg.nextSnap->serverTime - cg.snap->serverTime );
+			for ( i = 0 ; i < 3 ; i++ ) {
+				origin[i] += f * ( cg.nextSnap->ps.grapplePoint[i] - origin[i] );
+			}
+		}
+		if ( cg.shake > 0.01f ) {
+			angles[PITCH] += crandom() * cg.shake;
+			angles[YAW] += crandom() * cg.shake;
+			cg.shake -= cg.shake * ( cg.frametime > 100 ? 1 : cg.frametime * 0.008f );
+		}
+		cg.ads = 0;
+		VectorCopy( angles, cg.viewangles );
+		VectorCopy( origin, cg.refdef.vieworg );
+		AnglesToAxis( angles, cg.refdef.viewaxis );
+		left = zoom[cg.acGun];
+		x = 320 / tan( left * M_PI / 360 );
+		fovY = atan2( 240, x ) * 360 / M_PI;
+		x = cg.refdef.height / tan( fovY * M_PI / 360 );
+		cg.refdef.fov_x = atan2( cg.refdef.width, x ) * 360 / M_PI;
+		cg.refdef.fov_y = fovY;
+		trap_SetUserCmdValue( cg.acGun + 1, tan( left * M_PI / 360 ) );
+		return;
+	}
+
 	speed = sqrt( ps->velocity[0] * ps->velocity[0] + ps->velocity[1] * ps->velocity[1] );
 	f = ps->groundEntityNum != ENTITYNUM_NONE && ps->stats[STAT_HEALTH] > 0 ? speed / BASE_SPEED : 0;
 	if ( f > 1.4f ) {
@@ -756,7 +869,9 @@ static void CalcView( void ) {
 		angles[PITCH] = -15 * f;
 		angles[ROLL] = 40 * f;
 		angles[YAW] = ps->stats[STAT_DEAD_YAW];
-		origin[2] -= 10 * f;
+		// the eye is already 8 above the floor: any lower and the tilted view
+		// cuts through it, leaving a hole full of old frames
+		origin[2] += 2 * f;
 	}
 	VectorCopy( angles, cg.viewangles );
 	VectorCopy( origin, cg.refdef.vieworg );
@@ -816,15 +931,18 @@ static void ViewWeapon( void ) {
 	refEntity_t		gun, flash;
 	vec3_t			angles, axis[3];
 	float			x, y, z, a, hip, f, t, pitch, yaw, roll, bx, by;
-	int				w, i;
+	int				w, i, att;
+	const float		*sight;
+	float			eye, muzzle;
 
 	ps = &cg.predicted;
 	w = ps->weapon;
 	VectorCopy( cg.refdef.vieworg, cg.muzzleWorld );
 	cg.muzzleWorld[2] -= 6;
-	if ( w <= 0 || w >= WP_GRENADE || ps->stats[STAT_HEALTH] <= 0 || ps->persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
+	if ( w <= 0 || w >= WP_GRENADE || ps->stats[STAT_HEALTH] <= 0 || ps->persistant[PERS_TEAM] == TEAM_SPECTATOR || CG_Gunship() ) {
 		return;
 	}
+	att = BG_Attachment( ps, w );
 	if ( w == WP_SNIPER && cg.ads > 0.9f ) {
 		return;		// looking through the scope
 	}
@@ -835,9 +953,11 @@ static void ViewWeapon( void ) {
 	sprintFrac += ( ( ( ps->pm_flags & PMF_SPRINTING ) ? 1.0f : 0.0f ) - sprintFrac ) * ( cg.frametime > 90 ? 1 : cg.frametime * 0.011f );
 
 	// forward, left, up
-	x = wd->hip[0] * hip + ( wd->eye - wd->sight[0] ) * a;
+	sight = att == ATT_REDDOT ? wd->dot : att == ATT_ACOG ? wd->acog : wd->sight;
+	eye = att == ATT_ACOG ? wd->eye - 3 : wd->eye;
+	x = wd->hip[0] * hip + ( eye - sight[0] ) * a;
 	y = wd->hip[1] * hip;
-	z = wd->hip[2] * hip + ( -wd->sight[1] ) * a;
+	z = wd->hip[2] * hip + ( -sight[1] ) * a;
 	pitch = yaw = roll = 0;
 
 	bx = cos( cg.bobCycle );
@@ -906,9 +1026,10 @@ static void ViewWeapon( void ) {
 	gun.hModel = media.vweap[w];
 	gun.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT | RF_LIGHTING_ORIGIN;
 	VectorCopy( ps->origin, gun.lightingOrigin );
-	trap_R_AddRefEntityToScene( &gun );
+	CG_AddGun( &gun, w, att, BG_Camo( ps, w ), 1 );
 
-	VectorMA( gun.origin, wd->muzzle[0], gun.axis[0], cg.muzzleWorld );
+	muzzle = wd->muzzle[0] + ( att == ATT_SILENCER ? 4.4f : 0 );
+	VectorMA( gun.origin, muzzle, gun.axis[0], cg.muzzleWorld );
 	VectorMA( cg.muzzleWorld, wd->muzzle[1], gun.axis[2], cg.muzzleWorld );
 
 	if ( cg.time - cg.muzzleTime < 45 && w != WP_KNIFE ) {

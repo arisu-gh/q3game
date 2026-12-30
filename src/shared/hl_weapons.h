@@ -54,5 +54,13 @@ extern const char			*bg_perkDesc[NUM_PERKS];
 extern const char			*bg_classNames[NUM_CLASSES];
 extern const char			*bg_classDefaults[NUM_CLASSES];
 
-void	BG_ParseLoadout( const char *s, int *primary, int *secondary, int *perk );
+typedef struct {
+	int		primary, secondary, perk;	// indexes into the tables above
+	int		att[2], camo[2];			// primary, secondary
+} loadout_t;
+
+// "primary secondary perk att1 att2 camo1 camo2"
+void	BG_ParseLoadout( const char *s, loadout_t *l );
 float	BG_Spread( const playerState_t *ps );
+
+#include "hl_unlocks.h"
