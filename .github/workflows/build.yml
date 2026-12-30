@@ -1,37 +1,20 @@
-name: build
-on: [push, workflow_dispatch]
+name: windebug
+on: [push]
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SDL2
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --parallel
-      # tar keeps the executable bits that a plain artifact upload would lose
-      - name: Package
-        run: tar czf hardline-linux.tar.gz -C build/Release .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hardline-linux
-          path: hardline-linux.tar.gz
-
   windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      # the QVM compiler and game configs expect LF line endings
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      # SDL2 ships in the repository for Windows
-      - run: cmake -S . -B build -A x64
+      - run: cmake -S . -B build -A x64 -DCMAKE_C_FLAGS="/Zi /DWIN32 /D_WINDOWS" -DCMAKE_EXE_LINKER_FLAGS="/DEBUG" -DCMAKE_SHARED_LINKER_FLAGS="/DEBUG"
       - run: cmake --build build --config Release --parallel
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hardline-windows
-          if-no-files-found: error
-          path: |
-            build/Release/
-            !build/Release/**/*.lib
-            !build/Release/**/*.exp
-            !build/Release/**/*.pdb
+      - name: Software OpenGL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" -O mesa.7z
+          7z x mesa.7z -omesa > $null
+          Copy-Item mesa\x64\*.dll build\Release\
+      - name: Run
+        run: ./tools/ci/run.ps1
