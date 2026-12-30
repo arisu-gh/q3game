@@ -174,5 +174,6 @@ int		trap_EntitiesInBox( const vec3_t mins, const vec3_t maxs, int *list, int ma
 int		trap_BotAllocateClient( void );
 void	trap_BotFreeClient( int clientNum );
 void	trap_GetUsercmd( int clientNum, usercmd_t *cmd );
+int		trap_BotGetServerCommand( int clientNum, char *message, int size );
 qboolean	trap_GetEntityToken( char *buffer, int bufferSize );
 void	trap_SnapVector( float *v );

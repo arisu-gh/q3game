@@ -244,6 +244,15 @@ static void FindTarget( gentity_t *ent, botState_t *bs, vec3_t eye, int skill ) 
 	}
 }
 
+// A bot has no connection reading what the server sends it. Left to pile up,
+// those commands overflow and the server drops the bot mid-match.
+static void DiscardServerCommands( int clientNum ) {
+	char	cmd[MAX_STRING_CHARS];
+
+	while ( trap_BotGetServerCommand( clientNum, cmd, sizeof( cmd ) ) ) {
+	}
+}
+
 void G_BotThink( gentity_t *ent ) {
 	gclient_t			*cl;
 	botState_t			*bs;
@@ -255,6 +264,8 @@ void G_BotThink( gentity_t *ent ) {
 	float				dist, wantYaw, wantPitch, turn, errScale, fwd, side, len;
 	int					skill, msec, reserve;
 	qboolean			fighting, visible;
+
+	DiscardServerCommands( ent - g_entities );
 
 	cl = ent->client;
 	bs = &cl->bot;
