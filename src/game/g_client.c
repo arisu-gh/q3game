@@ -74,7 +74,7 @@ void ClientBegin( int clientNum ) {
 	cl->enterTime = level.time;
 	ClientSpawn( ent );
 	G_CalculateRanks();
-	G_LoadStreaks( ent );
+	G_SendStreaks( ent, -1 );
 }
 
 void ClientDisconnect( int clientNum ) {
@@ -178,6 +178,10 @@ static void GiveLevelWeapon( gentity_t *ent ) {
 	cl->ps.stats[STAT_BLOOM] = 0;
 	for ( level_ = HL_ATT_PRI ; level_ <= HL_GL_AMMO ; level_++ ) {
 		cl->ps.ammo[level_] = 0;
+	}
+	// one knife kill to go: make it a gold one
+	if ( w == WP_KNIFE ) {
+		cl->ps.ammo[HL_CAMOS] = CAMO_GOLD;
 	}
 	cl->ps.weapon = w;
 	cl->ps.weaponstate = WEAPON_RAISING;
@@ -305,6 +309,7 @@ void ClientSpawn( gentity_t *ent ) {
 	ent->health = cl->ps.stats[STAT_HEALTH] = cl->ps.stats[STAT_MAX_HEALTH] = BASE_HEALTH;
 	cl->ps.gravity = g_gravity.integer;
 	GiveLoadout( ent );
+	cl->ps.ammo[HL_STAMINA] = STAMINA_MAX;
 	cl->ps.speed = g_speed.integer;
 	if ( cl->ps.stats[STAT_PERK] == PERK_LIGHTWEIGHT ) {
 		cl->ps.speed = cl->ps.speed * 11 / 10;
@@ -394,8 +399,9 @@ void ClientThink_real( gentity_t *ent ) {
 		cl->ps.pm_type = PM_DEAD;
 		// respawn on a fresh click, or automatically after a few seconds. Someone
 		// who was killed by another player gets long enough to watch the kill cam
-		if ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) && !( cl->oldButtons & BUTTON_ATTACK ) )
-			|| level.time > cl->respawnTime + ( !cl->isBot && cl->lastKiller >= 0 ? 4500 : 3000 ) ) {
+		// no respawn while still on the AC-130's guns
+		if ( !cl->gunshipEnd && ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) && !( cl->oldButtons & BUTTON_ATTACK ) )
+			|| level.time > cl->respawnTime + ( !cl->isBot && cl->lastKiller >= 0 ? 4500 : 3000 ) ) ) {
 			ClientSpawn( ent );
 			return;
 		}

@@ -624,7 +624,7 @@ static void ChallengesMenu( void ) {
 	for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
 		Draw_Text( x + 14, 332 + i * 15, 12, colText, va( "%i   %s   [key %i]", bg_streakKills[i], bg_streakNames[i], 4 + i ), 0 );
 	}
-	Draw_Text( x + 14, 397, 10, colDim, "Streaks are kept until you use them. Their kills count too.", 0 );
+	Draw_Text( x + 14, 397, 10, colDim, "Unused streaks are lost when the match ends.", 0 );
 	hint = va( "Each attachment or camo unlocked is worth %i XP.", CHALLENGE_XP );
 }
 

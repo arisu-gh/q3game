@@ -211,6 +211,10 @@ void CG_AddEffects( void ) {
 	AddLocals();
 }
 
+void CG_Explosion( vec3_t origin, int size ) {
+	Explosion( origin, size );
+}
+
 void CG_ClearEffects( void ) {
 	memset( locals, 0, sizeof( locals ) );
 }
@@ -264,7 +268,8 @@ static void Obituary( entityState_t *es ) {
 	if ( target == cg.snap->ps.clientNum ) {
 		cg.deathTime = cg.time;
 		if ( attacker != target && es->eventParm != MOD_BFG_SPLASH && es->eventParm != MOD_ROCKET_SPLASH
-			&& es->eventParm != MOD_PLASMA_SPLASH && es->eventParm != MOD_NAIL ) {
+			&& es->eventParm != MOD_PLASMA_SPLASH && es->eventParm != MOD_NAIL
+			&& !( cg.snap->ps.stats[STAT_FLAGS] & FLAG_GUNSHIP ) ) {
 			CG_KillcamStart( attacker, es->eventParm );
 		}
 		if ( attacker >= 0 && attacker < MAX_CLIENTS && attacker != target ) {
@@ -488,7 +493,7 @@ static void Attach( refEntity_t *out, const vec3_t origin, vec3_t axis[3], float
 }
 
 qboolean CG_Gunship( void ) {
-	return cg.snap && ( cg.predicted.stats[STAT_FLAGS] & FLAG_GUNSHIP ) && cg.predicted.stats[STAT_HEALTH] > 0;
+	return cg.snap && ( cg.predicted.stats[STAT_FLAGS] & FLAG_GUNSHIP );
 }
 
 // a gun with its sights, attachment and camo
@@ -884,9 +889,10 @@ static void CalcView( void ) {
 	if ( w > 0 && w < WP_GRENADE ) {
 		left = base + ( bg_weapons[w].adsFov * base / 90.0f - base ) * cg.ads;
 	}
-	if ( ps->pm_flags & PMF_SPRINTING ) {
-		left += 4;
-	}
+	// ease the wider sprinting view in and out
+	cg.sprintFov += ( ( ( ps->pm_flags & PMF_SPRINTING ) ? 4.0f : 0.0f ) - cg.sprintFov )
+		* ( cg.frametime > 120 ? 1 : cg.frametime * 0.008f );
+	left += cg.sprintFov * ( 1 - cg.ads );
 	x = 320 / tan( left * M_PI / 360 );
 	fovY = atan2( 240, x ) * 360 / M_PI;
 	x = cg.refdef.height / tan( fovY * M_PI / 360 );

@@ -343,10 +343,12 @@ static void StatusBar( void ) {
 	right = scr_w - 20;
 	Draw_Grad( scr_w - 270, 398, 270, 82, colPanel, qtrue );
 
-	col = health <= 35 ? colRed : colWhite;
-	Draw_Rect( right - 205, 445, 5, 15, col );
-	Draw_Rect( right - 210, 450, 15, 5, col );
-	Draw_Head( right - 190, 438, 23, col, va( "%i", health ), 0 );
+	// stamina, only while some is missing
+	if ( ps->ammo[HL_STAMINA] < STAMINA_MAX ) {
+		f = (float)ps->ammo[HL_STAMINA] / STAMINA_MAX;
+		Draw_Rect( scr_w / 2 - 60, 424, 120, 4, colLine );
+		Draw_Rect( scr_w / 2 - 60, 424, 120 * f, 4, ( ps->stats[STAT_FLAGS] & FLAG_WINDED ) ? colRed : colWhite );
+	}
 
 	Draw_Text( right, 403, 12, colText, bg_weapons[w].name, 2 );
 	mag = BG_MagSize( w, BG_Attachment( ps, w ) );
@@ -638,8 +640,14 @@ static void GunshipHud( void ) {
 	Draw_Text( 24, 50, 14, colWhite, va( "%i s", cg.snap->ps.ammo[HL_GUNSHIP_TIME] ), 0 );
 	for ( i = 0 ; i < NUM_SHIP_GUNS ; i++ ) {
 		Draw_Text( 24, 396 + i * 18, 13, i == g ? colYellow : colDim, va( "[%i]  %s", i + 1, names[i] ), 0 );
+		// how far along each cannon's reload is
+		f = cg.acCooldown[i] > 300 ? (float)( cg.acReady[i] - cg.time ) / cg.acCooldown[i] : 0;
+		if ( f > 0 && f <= 1 ) {
+			Draw_Rect( 104, 402 + i * 18, 40, 3, colPanel );
+			Draw_Rect( 104, 402 + i * 18, 40 * ( 1 - f ), 3, colYellow );
+		}
 	}
-	f = cg.acCooldown > 300 ? (float)( cg.acReady - cg.time ) / cg.acCooldown : 0;
+	f = cg.acCooldown[g] > 300 ? (float)( cg.acReady[g] - cg.time ) / cg.acCooldown[g] : 0;
 	if ( f > 0 && f <= 1 ) {
 		Draw_Text( cx, 340, 11, colWhite, "RELOADING", 1 );
 		Draw_Rect( cx - 40, 356, 80, 3, colPanel );
@@ -662,14 +670,16 @@ static void KillcamOverlay( void ) {
 	Draw_Rect( 0, 408, scr_w, 72, colBlack );
 	Draw_Rect( 0, 52, scr_w, 1, colLine );
 	Draw_Rect( 0, 407, scr_w, 1, colLine );
-	Draw_Head( cx, 10, 27, colYellow, "KILL CAM", 1 );
+	Draw_Head( cx, 10, 27, colYellow, cg.kcFinal ? "FINAL KILL CAM" : "KILL CAM", 1 );
 
 	w = Draw_Measure( ci->name, 18, font_body_w, 0 );
 	left = cx - ( w + 40 ) / 2;
 	RankIcon( left, 418, 32, ci->xp, ci->prestige );
 	Draw_Text( left + 40, 416, 18, colWhite, ci->name, 0 );
 	Draw_Text( left + 40, 437, 11, colDim, va( "%s   -   %s", BG_RankName( BG_RankForXP( ci->xp ) ), CG_ModName( cg.kcMod ) ), 0 );
-	Draw_Text( cx, 460, 11, colText, "Click to skip and respawn", 1 );
+	if ( !cg.kcFinal ) {
+		Draw_Text( cx, 460, 11, colText, "Click to skip and respawn", 1 );
+	}
 }
 
 void CG_DrawHud( void ) {
@@ -688,6 +698,14 @@ void CG_DrawHud( void ) {
 	}
 	over = CG_ConfigString( CS_INTERMISSION )[0] != 0;
 	dead = cg.snap->ps.stats[STAT_HEALTH] <= 0;
+	if ( over && cg.kcFinal && cg.kcState != KC_OFF ) {
+		if ( cg.kcState == KC_PLAYING ) {
+			KillcamOverlay();
+		} else {
+			Announcements();
+		}
+		return;
+	}
 	if ( over ) {
 		if ( cg.time - cg.scoresRequested > 1500 ) {
 			cg.scoresRequested = cg.time;
@@ -704,9 +722,18 @@ void CG_DrawHud( void ) {
 	Moab();
 	if ( CG_Gunship() ) {
 		GunshipHud();
+		// flash when the body is hit; once it is down the banner says enough
+		if ( !dead ) {
+			DamageFeedback();
+		}
 		HitMarker();
 		Feeds();
 		Popups();
+		if ( dead ) {
+			Draw_Text( scr_w / 2, 420, 13, colRed, "YOUR BODY IS DOWN  -  still on the guns", 1 );
+		} else if ( cg.damageTime && cg.time - cg.damageTime < 1500 ) {
+			Draw_Text( scr_w / 2, 420, 13, colRed, "YOU ARE TAKING FIRE", 1 );
+		}
 		if ( cg.centerTime && cg.time - cg.centerTime < 3000 && cg.time >= cg.centerTime ) {
 			Draw_Text( scr_w / 2, 62, 15, colWhite, cg.centerText, 1 );
 		}

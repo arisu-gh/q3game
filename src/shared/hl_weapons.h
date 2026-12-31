@@ -7,6 +7,7 @@
 #define BUTTON_MELEE	512
 
 #define FLAG_NADE_HELD	1
+#define FLAG_WINDED		4
 
 // Gun Game takes the unused tournament slot. PERS_SCORE holds the level (0 based)
 #define GT_GUNGAME		GT_TOURNAMENT

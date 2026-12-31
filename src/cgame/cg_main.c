@@ -6,7 +6,7 @@ cgs_t		cgs;
 centity_t	cg_entities[MAX_GENTITIES];
 media_t		media;
 vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D, cg_killcam, cg_xp, cg_prestige;
-vmCvar_t	cg_progress[LAST_GUN - FIRST_GUN + 1], cg_streaks;
+vmCvar_t	cg_progress[LAST_GUN - FIRST_GUN + 1];
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
 static qboolean CG_ConsoleCommand( void );
@@ -146,6 +146,9 @@ static void CG_RegisterMedia( void ) {
 			media.silenced[i] = trap_S_RegisterSound( va( "sound/fire_%s_sil.wav", files[i] ), qfalse );
 		}
 	}
+	for ( i = 0 ; i < 2 ; i++ ) {
+		media.skin[WP_KNIFE][CAMO_GOLD][i] = trap_R_RegisterSkin( va( "models/skins/knife_gold_%s.skin", i ? "v" : "w" ) );
+	}
 	media.jet = trap_R_RegisterModel( "models/jet.md3" );
 	media.heli = trap_R_RegisterModel( "models/heli.md3" );
 	media.rotor = trap_R_RegisterModel( "models/rotor.md3" );
@@ -237,8 +240,6 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {		// kills and headshots per gun
 		trap_Cvar_Register( &cg_progress[i - FIRST_GUN], va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
 	}
-	// unused killstreaks are yours until you call them in
-	trap_Cvar_Register( &cg_streaks, "hl_streaks", "0 0 0 0", CVAR_USERINFO | CVAR_ARCHIVE );
 
 	trap_GetGlconfig( &cgs.glconfig );
 	trap_GetGameState( &cgs.gameState );
@@ -427,7 +428,6 @@ static void CG_ServerCommand( void ) {
 		for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
 			cg.held[i] = atoi( CG_Arg( 1 + i ) );
 		}
-		trap_Cvar_Set( "hl_streaks", va( "%i %i %i %i", cg.held[0], cg.held[1], cg.held[2], cg.held[3] ) );
 		n = atoi( CG_Arg( 5 ) );
 		if ( n >= 0 && n < NUM_STREAKS ) {
 			cg.earned = n;
@@ -435,6 +435,8 @@ static void CG_ServerCommand( void ) {
 			trap_S_StartLocalSound( media.kill, CHAN_ANNOUNCER );
 		}
 		cg.streak = atoi( CG_Arg( 6 ) );
+	} else if ( !strcmp( cmd, "fk" ) ) {
+		CG_KillcamFinal( atoi( CG_Arg( 1 ) ), atoi( CG_Arg( 2 ) ), atoi( CG_Arg( 3 ) ), atoi( CG_Arg( 4 ) ) );
 	} else if ( !strcmp( cmd, "air" ) ) {
 		Q_strncpyz( cg.centerText, CG_Arg( 1 ), sizeof( cg.centerText ) );
 		cg.centerTime = cg.time;
@@ -445,8 +447,8 @@ static void CG_ServerCommand( void ) {
 		n = atoi( CG_Arg( 1 ) );
 		if ( n >= 0 && n < NUM_SHIP_GUNS ) {
 			trap_S_StartLocalSound( media.ship[n], CHAN_WEAPON );
-			cg.acCooldown = atoi( CG_Arg( 2 ) );
-			cg.acReady = cg.time + cg.acCooldown;
+			cg.acCooldown[n] = atoi( CG_Arg( 2 ) );
+			cg.acReady[n] = cg.time + cg.acCooldown[n];
 			cg.shake += n == GUN_105 ? 1.6f : n == GUN_40 ? 0.6f : 0.12f;
 		}
 	} else if ( !strcmp( cmd, "print" ) ) {

@@ -327,6 +327,7 @@ def textures():
     hud()
 
 def gun_camos(S):
+    gold_reflection()
     def blobs(colors, cells, cover):
         img = tint(S, colors[0])
         for i, c in enumerate(colors[1:]):
@@ -1066,7 +1067,10 @@ def weapons(src_header):
         # a skin per camo: body surfaces swap texture, hands and black parts keep theirs
         for kind, model in (('w', world), ('v', view)):
             for camo in CAMOS:
-                lines = ['%s,textures/models/%s' % (mat, 'gc_' + camo if mat in CAMO_MATS else mat) for mat in model.surf]
+                skin = 'gc_' + camo
+                if name == 'knife' and camo == 'gold':
+                    skin = 'gold_shine'      # polished, not painted
+                lines = ['%s,textures/models/%s' % (mat, skin if mat in CAMO_MATS else mat) for mat in model.surf]
                 open(path('models/skins/%s_%s_%s.skin' % (name, camo, kind)), 'w').write('\n'.join(lines) + '\n')
     g = Model()
     g.loft('nade', [((0, 0, z), (r, 0, 0), (0, r, 0)) for z, r in ((-1.9, 0.8), (-1.5, 1.45), (-0.6, 1.8), (0.5, 1.8), (1.5, 1.4), (2.0, 0.7))], 18)
@@ -1333,6 +1337,19 @@ def sounds():
     wav('throw', swoosh(0.4, 300, 2600, 0.15), 0.45)
     wav('melee', swoosh(0.28, 600, 5200, 0.09), 0.6)
 
+def gold_reflection(S=256):
+    """what the polished gold knife mirrors, and the glint that sweeps over it"""
+    y, x = np.mgrid[0:S, 0:S] / float(S)
+    stops = (0.0, 0.2, 0.38, 0.47, 0.52, 0.66, 0.82, 1.0)
+    cols = ((255, 226, 130), (255, 244, 190), (232, 170, 48), (255, 253, 232), (150, 92, 14), (222, 158, 40), (255, 222, 112), (255, 226, 130))
+    wob = (y + 0.07 * np.sin(x * 2 * np.pi * 2) + 0.03 * np.sin(x * 2 * np.pi * 5 + 1)) % 1.0
+    img = np.stack([np.interp(wob, stops, [c[i] for c in cols]) for i in range(3)], -1)
+    save('textures/models/gold_env', img)
+    # two thin diagonal streaks of light; whole turns so the texture tiles
+    d = (x + y) % 1.0
+    streak = np.exp(-((d - 0.3) / 0.035) ** 2) + 0.5 * np.exp(-((d - 0.42) / 0.015) ** 2)
+    save('textures/models/gold_glint', streak[..., None] * np.array((255, 246, 205), float))
+
 # ---------------------------------------------------------------- scripts
 def scripts():
     def pic(name, tex, extra='blendfunc blend\n\t\trgbGen vertex\n\t\talphaGen vertex'):
@@ -1355,6 +1372,10 @@ def scripts():
     for u in ('red', 'blue'):
         s += 'band_%s\n{\n\t{\n\t\tmap textures/models/band_%s.tga\n\t\trgbGen identityLighting\n\t}\n}\n' % (u, u)
     s += 'textures/models/optic_red\n{\n\t{\n\t\tmap textures/models/optic_red.tga\n\t\trgbGen identity\n\t}\n}\n'
+    s += ('textures/models/gold_shine\n{\n'
+          '\t{\n\t\tmap textures/models/gold_env.tga\n\t\ttcGen environment\n\t\trgbGen identityLighting\n\t}\n'
+          '\t{\n\t\tmap textures/models/gold_glint.tga\n\t\ttcGen environment\n\t\ttcMod scroll 0.45 0.15\n'
+          '\t\tblendfunc GL_ONE GL_ONE\n\t\trgbGen identityLighting\n\t}\n}\n')
     s += 'thermal\n{\n\t{\n\t\tmap $whiteimage\n\t\trgbGen const ( 0.95 0.95 0.95 )\n\t}\n}\n'
     s += 'textures/hl/sky\n{\n\tsurfaceparm sky\n\tsurfaceparm noimpact\n\tsurfaceparm nomarks\n\tsurfaceparm nolightmap\n\tskyparms env/hl 1024 -\n}\n'
     open(path('scripts/hardline.shader'), 'w').write(s)

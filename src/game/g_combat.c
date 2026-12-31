@@ -95,6 +95,18 @@ static void GunGameKill( gentity_t *self, gentity_t *attacker, int mod ) {
 	}
 }
 
+// remember the kill the final kill cam should show
+static void G_NoteKill( gentity_t *victim, gentity_t *attacker, int mod, qboolean wins ) {
+	if ( level.winKill ) {
+		return;
+	}
+	level.winKill = wins;
+	level.killVictim = victim - g_entities;
+	level.killAttacker = attacker - g_entities;
+	level.killMod = mod;
+	level.killTime = level.time;
+}
+
 static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	gentity_t	*ev, *body;
 	int			killer, points, limit, *score;
@@ -125,6 +137,9 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	}
 	if ( !level.intermission && g_gametype.integer == GT_GUNGAME ) {
 		GunGameKill( self, attacker, mod );
+		if ( attacker != self ) {
+			G_NoteKill( self, attacker, mod, attacker->client->ps.persistant[PERS_SCORE] >= NUM_GG_LEVELS );
+		}
 		self->client->deaths++;
 	} else if ( !level.intermission ) {
 		score = &attacker->client->ps.persistant[PERS_SCORE];
@@ -132,16 +147,15 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 		if ( g_gametype.integer == GT_TEAM ) {
 			score = &level.teamScores[attacker->client->team];
 		}
-		// the MOAB never ends the match by itself: it stops one kill short
-		if ( mod != MOD_NAIL || limit <= 0 || *score + points < limit ) {
-			attacker->client->ps.persistant[PERS_SCORE] += points;
-			if ( g_gametype.integer == GT_TEAM ) {
-				level.teamScores[attacker->client->team] += points;
-			}
+		attacker->client->ps.persistant[PERS_SCORE] += points;
+		if ( g_gametype.integer == GT_TEAM ) {
+			level.teamScores[attacker->client->team] += points;
+		}
+		if ( points > 0 ) {
+			G_NoteKill( self, attacker, mod, limit > 0 && *score >= limit );
 		}
 		self->client->deaths++;
 	}
-	G_EndGunship( self );
 	self->client->streak = 0;
 	// streak kills count towards the streak too
 	if ( !level.intermission && attacker != self && !G_OnSameTeam( self, attacker ) ) {
@@ -200,11 +214,8 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
 	if ( attacker && attacker != targ && G_OnSameTeam( targ, attacker ) && !g_friendlyFire.integer ) {
 		return;
 	}
-	// your own air support never hurts you, and only a MOAB reaches the gunner
+	// your own air support never hurts you
 	if ( attacker == targ && G_IsStreakMod( mod ) ) {
-		return;
-	}
-	if ( cl->gunshipEnd && mod != MOD_NAIL && mod != MOD_SUICIDE ) {
 		return;
 	}
 	if ( attacker == targ && mod == MOD_GRENADE_SPLASH ) {

@@ -89,7 +89,7 @@ typedef struct {
 	char		xpReason[32];
 	int			rankTime;				// last promotion
 	int			levelTime, lastLevel;	// Gun Game level up
-	int			kcState, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcShot, kcAtt, kcWeapon;
+	int			kcState, kcFinal, kcVictim, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcShot, kcAtt, kcWeapon;
 	float		kcAds;
 	char		killText[64];
 	int			oldHits;
@@ -105,9 +105,10 @@ typedef struct {
 	int			unlockTime;					// challenge popup
 	char		unlockTitle[64], unlockText[64];
 	int			moabAt, moabPlayed;			// server time the MOAB lands
-	int			acGun, acReady, acCooldown;	// AC-130 weapon and reload
+	int			acGun, acReady[NUM_SHIP_GUNS], acCooldown[NUM_SHIP_GUNS];	// AC-130 weapon and reloads
 
 	qboolean	showScores;
+	float		sprintFov;
 	int			scoresRequested;
 	int			numScores;
 	int			sortedScores[MAX_CLIENTS];
@@ -152,7 +153,7 @@ extern centity_t	cg_entities[MAX_GENTITIES];
 extern media_t		media;
 extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
 extern vmCvar_t		cg_killcam, cg_xp, cg_prestige;
-extern vmCvar_t		cg_progress[LAST_GUN - FIRST_GUN + 1], cg_streaks;
+extern vmCvar_t		cg_progress[LAST_GUN - FIRST_GUN + 1];
 
 const char	*CG_ConfigString( int index );
 void		CG_Printf( const char *fmt, ... );
@@ -167,6 +168,8 @@ qboolean	CG_IsFriend( int clientNum );
 void		CG_KillcamReset( void );
 void		CG_KillcamRecord( void );
 void		CG_KillcamStart( int killer, int mod );
+void		CG_KillcamFinal( int killer, int victim, int mod, int age );
+void		CG_Explosion( vec3_t origin, int size );
 qboolean	CG_KillcamActive( void );
 void		CG_DrawKillcam( void );
 void		CG_AddSoldier( centity_t *cent );

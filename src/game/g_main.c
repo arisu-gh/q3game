@@ -338,9 +338,20 @@ static void G_EndMatch( const char *reason ) {
 		}
 	}
 
+	// print first: reason may live in a va() buffer that gets reused below
+	if ( trap_Cvar_VariableIntegerValue( "dedicated" ) ) {
+		G_Printf( "Match over: %s\n", reason );
+	}
 	level.intermission = level.time;
 	G_ClearStreakObjects();
 	trap_SetConfigstring( CS_INTERMISSION, reason );
+	// everyone watches the last kill before the scoreboard, if it just happened
+	level.finalHold = 0;
+	if ( level.killTime && level.time - level.killTime <= 1500 ) {
+		level.finalHold = 5000;
+		trap_SendServerCommand( -1, va( "fk %i %i %i %i", level.killAttacker, level.killVictim,
+			level.killMod, level.time - level.killTime ) );
+	}
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_clients[i].connected == 2 ) {
 			g_clients[i].ps.pm_type = PM_INTERMISSION;
@@ -348,13 +359,14 @@ static void G_EndMatch( const char *reason ) {
 		}
 	}
 	G_SendScores( NULL );
-	G_Printf( "Match over: %s\n", reason );
 }
 
 static void G_NewMatch( void ) {
 	int		i;
 
 	level.intermission = 0;
+	level.winKill = qfalse;
+	level.killTime = 0;
 	level.teamScores[TEAM_RED] = level.teamScores[TEAM_BLUE] = 0;
 	level.startTime = level.time;
 	trap_SetConfigstring( CS_LEVEL_START_TIME, va( "%i", level.startTime ) );
@@ -367,6 +379,9 @@ static void G_NewMatch( void ) {
 		g_clients[i].ps.persistant[PERS_GG_KILLS] = 0;
 		g_clients[i].deaths = 0;
 		g_clients[i].streak = 0;
+		memset( g_clients[i].held, 0, sizeof( g_clients[i].held ) );
+		g_clients[i].botStreakTime = 0;
+		G_SendStreaks( &g_entities[i], -1 );
 		if ( g_clients[i].team != TEAM_SPECTATOR ) {
 			ClientSpawn( &g_entities[i] );
 		}
@@ -379,7 +394,7 @@ static void G_CheckExitRules( void ) {
 	gclient_t	*cl;
 
 	if ( level.intermission ) {
-		if ( level.time - level.intermission > 10000 ) {
+		if ( level.time - level.intermission > 10000 + level.finalHold ) {
 			G_NewMatch();
 		}
 		return;
@@ -414,6 +429,38 @@ static void G_CheckExitRules( void ) {
 	}
 	if ( g_timelimit.integer > 0 && level.time - level.startTime >= g_timelimit.integer * 60000 ) {
 		G_EndMatch( "Time limit hit" );
+	}
+}
+
+// Snapshots only hold what a player could see. When the match is about to end,
+// send everyone to everyone so the final kill cam has the whole story.
+static void G_FinalCamVisibility( void ) {
+	int			i, best;
+	qboolean	near_;
+
+	best = level.teamScores[TEAM_RED] > level.teamScores[TEAM_BLUE]
+		? level.teamScores[TEAM_RED] : level.teamScores[TEAM_BLUE];
+	for ( i = 0 ; g_gametype.integer != GT_TEAM && i < g_maxclients.integer ; i++ ) {
+		if ( g_clients[i].connected == 2 && g_clients[i].ps.persistant[PERS_SCORE] > best ) {
+			best = g_clients[i].ps.persistant[PERS_SCORE];
+		}
+	}
+	near_ = level.intermission || level.moabTime
+		|| ( g_timelimit.integer > 0 && level.time - level.startTime >= g_timelimit.integer * 60000 - 8000 );
+	if ( g_gametype.integer == GT_GUNGAME ) {
+		near_ = near_ || best >= NUM_GG_LEVELS - 2;
+	} else {
+		near_ = near_ || ( g_fraglimit.integer > 0 && best >= g_fraglimit.integer - 3 );
+	}
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( !g_entities[i].inuse ) {
+			continue;
+		}
+		if ( near_ ) {
+			g_entities[i].r.svFlags |= SVF_BROADCAST;
+		} else {
+			g_entities[i].r.svFlags &= ~SVF_BROADCAST;
+		}
 	}
 }
 
@@ -473,6 +520,7 @@ static void G_RunFrame( int levelTime ) {
 		G_CheckBots();
 	}
 	G_CheckExitRules();
+	G_FinalCamVisibility();
 }
 
 static qboolean ConsoleCommand( void ) {

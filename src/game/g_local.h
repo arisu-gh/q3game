@@ -67,7 +67,7 @@ struct gclient_s {
 	int			botStreakTime;
 
 	int			gunshipEnd;			// level.time the AC-130 run finishes, 0 if not gunning
-	int			gunshipNext;		// next shot allowed
+	int			gunshipNext[NUM_SHIP_GUNS];	// each cannon reloads on its own
 	vec3_t		gunshipReturn;		// view to restore afterwards
 };
 
@@ -110,6 +110,10 @@ typedef struct {
 	float		airHeight;
 	int			moabTime;			// detonation, 0 if none is falling
 	int			moabOwner;
+	// the latest scoring kill, for the final kill cam
+	qboolean	winKill;
+	int			killVictim, killAttacker, killMod, killTime;
+	int			finalHold;		// extra intermission while it plays
 } level_locals_t;
 
 extern level_locals_t	level;
@@ -160,7 +164,6 @@ qboolean	G_OnSameTeam( gentity_t *a, gentity_t *b );
 // g_streaks.c
 void		G_StreakKill( gentity_t *attacker );
 void		G_SendStreaks( gentity_t *ent, int earned );
-void		G_LoadStreaks( gentity_t *ent );
 void		G_UseStreak( gentity_t *ent, int streak );
 void		G_StreakFrame( void );
 void		G_EndGunship( gentity_t *ent );

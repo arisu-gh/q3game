@@ -32,6 +32,7 @@ static kcFrame_t *Frame( int i ) {		// 0 is the oldest
 void CG_KillcamReset( void ) {
 	numFrames = 0;
 	cg.kcState = KC_OFF;
+	cg.kcFinal = qfalse;
 }
 
 static void Add( kcFrame_t *f, int num, const vec3_t origin, const vec3_t angles, int weapon, int solid, int aim, int fired, int att, int camo ) {
@@ -97,27 +98,48 @@ void CG_KillcamRecord( void ) {
 }
 
 void CG_KillcamStart( int killer, int mod ) {
-	if ( !cg_killcam.integer || killer < 0 || killer >= MAX_CLIENTS ) {
+	// the final kill cam takes priority
+	if ( !cg_killcam.integer || cg.kcFinal || killer < 0 || killer >= MAX_CLIENTS ) {
 		return;
 	}
+	cg.kcVictim = cg.predicted.clientNum;
 	cg.kcState = KC_WAITING;
 	cg.kcKiller = killer;
 	cg.kcMod = mod;
 	cg.kcDeath = cg.time;
 }
 
+void CG_KillcamFinal( int killer, int victim, int mod, int age ) {
+	if ( !cg_killcam.integer || killer < 0 || killer >= MAX_CLIENTS || victim < 0 || victim >= MAX_CLIENTS
+		|| age < 0 || age > 2000 ) {
+		return;
+	}
+	cg.kcFinal = qtrue;
+	cg.kcState = KC_WAITING;
+	cg.kcKiller = killer;
+	cg.kcVictim = victim;
+	cg.kcMod = mod;
+	cg.kcDeath = cg.time - age;
+}
+
 qboolean CG_KillcamActive( void ) {
+	// the next match has started
+	if ( cg.kcFinal && !CG_ConfigString( CS_INTERMISSION )[0] ) {
+		cg.kcFinal = qfalse;
+		cg.kcState = KC_OFF;
+		numFrames = 0;
+	}
 	if ( cg.kcState == KC_OFF ) {
 		return qfalse;
 	}
 	// respawned (or changed team): back to live
-	if ( cg.predicted.stats[STAT_HEALTH] > 0 || cg.predicted.persistant[PERS_TEAM] == TEAM_SPECTATOR
-		|| cg.time < cg.kcDeath ) {
+	if ( !cg.kcFinal && ( cg.predicted.stats[STAT_HEALTH] > 0 || cg.predicted.persistant[PERS_TEAM] == TEAM_SPECTATOR
+		|| cg.time < cg.kcDeath ) ) {
 		cg.kcState = KC_OFF;
 		numFrames = 0;
 		return qfalse;
 	}
-	if ( cg.kcState == KC_WAITING && cg.time - cg.kcDeath >= KC_DELAY && numFrames > 1 ) {
+	if ( cg.kcState == KC_WAITING && cg.time - cg.kcDeath >= ( cg.kcFinal ? KC_AFTER : KC_DELAY ) && numFrames > 1 ) {
 		cg.kcState = KC_PLAYING;
 		cg.kcStart = cg.time;
 		cg.kcFrom = cg.kcDeath - KC_BEFORE;
@@ -308,15 +330,40 @@ static void KillerWeapon( int w, int att, int camo ) {
 	}
 }
 
+// behind and above whoever was hit, pulled in if a wall is in the way
+static void VictimView( const kcPlayer_t *v ) {
+	vec3_t		angles, forward, from, to, mins, maxs;
+	trace_t		tr;
+
+	VectorClear( angles );
+	angles[YAW] = v->angles[YAW];
+	AngleVectors( angles, forward, NULL, NULL );
+	VectorCopy( v->origin, from );
+	from[2] += 24;
+	VectorMA( from, -170, forward, to );
+	to[2] += 110;
+	VectorSet( mins, -6, -6, -6 );
+	VectorSet( maxs, 6, 6, 6 );
+	trap_CM_BoxTrace( &tr, from, to, mins, maxs, 0, CONTENTS_SOLID );
+	VectorCopy( tr.endpos, cg.refdef.vieworg );
+	VectorSubtract( v->origin, tr.endpos, forward );
+	vectoangles( forward, angles );
+	AnglesToAxis( angles, cg.refdef.viewaxis );
+}
+
 void CG_DrawKillcam( void ) {
 	kcPlayer_t	killer, p;
 	int			time, i, self, w;
+	qboolean	streak;
 	float		base, fov, x, step;
 	vec3_t		origin;
 
 	time = cg.kcFrom + cg.time - cg.kcStart;
 	self = cg.predicted.clientNum;
-	if ( !Sample( cg.kcKiller, time, &killer ) && !LastSeen( cg.kcKiller, time, &killer ) ) {
+	streak = cg.kcMod == MOD_BFG_SPLASH || cg.kcMod == MOD_ROCKET_SPLASH
+		|| cg.kcMod == MOD_PLASMA_SPLASH || cg.kcMod == MOD_NAIL;
+	i = streak ? cg.kcVictim : cg.kcKiller;
+	if ( !Sample( i, time, &killer ) && !LastSeen( i, time < cg.kcDeath ? time : cg.kcDeath, &killer ) ) {
 		cg.kcState = KC_OFF;
 		return;
 	}
@@ -334,8 +381,12 @@ void CG_DrawKillcam( void ) {
 	step = cg.frametime > 100 ? 1 : cg.frametime * 0.006f;
 	ads += ( ( killer.ads ? 1.0f : 0.0f ) - ads ) * step;
 	cg.kcAds = ads;
-	cg.kcWeapon = w = killer.weapon;
+	cg.kcWeapon = w = streak ? 0 : killer.weapon;
 	cg.kcAtt = killer.att;
+	if ( streak ) {
+		ads = cg.kcAds = 0;
+		VictimView( &killer );
+	}
 
 	base = cg_fov.value < 60 ? 60 : cg_fov.value > 110 ? 110 : cg_fov.value;
 	fov = base;
@@ -347,14 +398,18 @@ void CG_DrawKillcam( void ) {
 	x = cg.refdef.height / tan( cg.refdef.fov_y * M_PI / 360 );
 	cg.refdef.fov_x = atan2( cg.refdef.width, x ) * 360 / M_PI;
 
-	Shots( lastPlayed, time, cg.kcKiller );
+	// the blast that did it
+	if ( streak && cg.kcMod != MOD_ROCKET_SPLASH && lastPlayed < cg.kcDeath && time >= cg.kcDeath ) {
+		CG_Explosion( killer.origin, 260 );
+	}
+	Shots( lastPlayed, time, streak ? -1 : cg.kcKiller );
 	lastPlayed = time;
 
 	for ( i = 0 ; i < MAX_CLIENTS ; i++ ) {
-		if ( i == cg.kcKiller ) {
-			continue;
+		if ( i == cg.kcKiller && !streak ) {
+			continue;		// the camera
 		}
-		if ( i == self && time >= cg.kcDeath ) {
+		if ( i == cg.kcVictim && time >= cg.kcDeath ) {
 			if ( LastSeen( i, cg.kcDeath, &p ) ) {
 				Ghost( &p, cg.time - ( time - cg.kcDeath ) );
 			}
@@ -362,7 +417,9 @@ void CG_DrawKillcam( void ) {
 			Ghost( &p, 0 );
 		}
 	}
-	KillerWeapon( w, killer.att, killer.camo );
+	if ( !streak ) {
+		KillerWeapon( w, killer.att, killer.camo );
+	}
 	CG_AddEffects();
 	trap_S_Respatialize( self, cg.refdef.vieworg, cg.refdef.viewaxis, qfalse );
 	trap_R_RenderScene( &cg.refdef );

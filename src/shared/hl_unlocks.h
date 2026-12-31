@@ -3,6 +3,7 @@
 enum { ATT_NONE, ATT_REDDOT, ATT_SILENCER, ATT_GRIP, ATT_EXTMAG, ATT_ACOG, ATT_LAUNCHER, NUM_ATTACHMENTS };
 
 #define NUM_CAMOS		6		// 0 is the bare gun
+#define CAMO_GOLD		5
 #define FIRST_GUN		WP_AR
 #define LAST_GUN		WP_MAGNUM
 #define CHALLENGE_XP	250
@@ -13,6 +14,9 @@ enum { ATT_NONE, ATT_REDDOT, ATT_SILENCER, ATT_GRIP, ATT_EXTMAG, ATT_ACOG, ATT_L
 #define HL_CAMOS		12		// primary | secondary << 8
 #define HL_GL_AMMO		13
 #define HL_GUNSHIP_TIME	14		// seconds left on the AC-130
+#define HL_STAMINA		15		// msec of sprint left
+#define STAMINA_MAX		4000
+#define STAMINA_RECOVER	1200	// run dry and this much must come back first
 
 #define BUTTON_LAUNCHER	1024	// +button10
 #define FLAG_GUNSHIP	2		// in STAT_FLAGS: the player is gunning the AC-130

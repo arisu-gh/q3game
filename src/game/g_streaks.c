@@ -61,30 +61,6 @@ void G_SendStreaks( gentity_t *ent, int earned ) {
 		cl->held[2], cl->held[3], earned, cl->streak ) );
 }
 
-// streaks saved in the player's config from earlier matches
-void G_LoadStreaks( gentity_t *ent ) {
-	char		userinfo[MAX_INFO_STRING];
-	const char	*s;
-	int			i, n;
-
-	if ( ent->client->isBot ) {
-		return;
-	}
-	trap_GetUserinfo( ent - g_entities, userinfo, sizeof( userinfo ) );
-	s = Info_ValueForKey( userinfo, "hl_streaks" );
-	for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
-		while ( *s == ' ' ) {
-			s++;
-		}
-		n = atoi( s );
-		ent->client->held[i] = n < 0 ? 0 : n > MAX_HELD ? MAX_HELD : n;
-		while ( *s && *s != ' ' ) {
-			s++;
-		}
-	}
-	G_SendStreaks( ent, -1 );
-}
-
 void G_StreakKill( gentity_t *attacker ) {
 	gclient_t	*cl = attacker->client;
 	int			i, earned;
@@ -240,7 +216,7 @@ static void HeliThink( gentity_t *self ) {
 	bestD = 1e9;
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		o = &g_entities[i];
-		if ( !IsEnemy( owner, o ) || o->client->gunshipEnd ) {
+		if ( !IsEnemy( owner, o ) ) {
 			continue;
 		}
 		VectorCopy( o->r.currentOrigin, aim );
@@ -318,9 +294,12 @@ static void GunshipPosition( vec3_t out ) {
 static void Gunship( gentity_t *ent ) {
 	gclient_t	*cl = ent->client;
 	vec3_t		pos, dir, angles;
+	int			gun;
 
 	cl->gunshipEnd = level.time + GUNSHIP_TIME;
-	cl->gunshipNext = level.time + 800;
+	for ( gun = 0 ; gun < NUM_SHIP_GUNS ; gun++ ) {
+		cl->gunshipNext[gun] = level.time + 800;
+	}
 	VectorCopy( cl->ps.viewangles, cl->gunshipReturn );
 	cl->ps.stats[STAT_FLAGS] |= FLAG_GUNSHIP;
 	cl->ps.ammo[HL_GUNSHIP_TIME] = GUNSHIP_TIME / 1000;
@@ -365,7 +344,10 @@ static void GunshipFire( gentity_t *ent ) {
 	if ( gun < 0 || gun >= NUM_SHIP_GUNS ) {
 		gun = GUN_105;
 	}
-	cl->gunshipNext = level.time + shipCooldown[gun];
+	if ( level.time < cl->gunshipNext[gun] ) {
+		return;
+	}
+	cl->gunshipNext[gun] = level.time + shipCooldown[gun];
 	AngleVectors( cl->ps.viewangles, forward, NULL, NULL );
 	if ( gun == GUN_25 ) {
 		forward[0] += crandom() * 0.02f;
@@ -504,13 +486,18 @@ void G_StreakFrame( void ) {
 		if ( !cl->gunshipEnd ) {
 			continue;
 		}
-		if ( level.time >= cl->gunshipEnd || ent->health <= 0 ) {
+		if ( level.time >= cl->gunshipEnd ) {
 			G_EndGunship( ent );
+			// killed on the ground while up there: now respawn as usual
+			if ( ent->health <= 0 ) {
+				cl->respawnTime = level.time + 500;
+				cl->lastKiller = -1;
+			}
 			continue;
 		}
 		GunshipPosition( cl->ps.grapplePoint );
 		cl->ps.ammo[HL_GUNSHIP_TIME] = ( cl->gunshipEnd - level.time + 999 ) / 1000;
-		if ( ( cl->cmd.buttons & BUTTON_ATTACK ) && level.time >= cl->gunshipNext ) {
+		if ( cl->cmd.buttons & BUTTON_ATTACK ) {
 			GunshipFire( ent );
 		}
 	}

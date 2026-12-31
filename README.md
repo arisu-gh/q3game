@@ -38,7 +38,7 @@ The game lands in `build/Release/`. Run `play-hardline` from there.
 | W A S D | Move |
 | Left mouse | Fire |
 | Right mouse (hold) | Aim down sights |
-| Shift | Sprint |
+| Shift | Sprint (uses stamina) |
 | Space / Ctrl | Jump / crouch |
 | R | Reload |
 | G | Grenade |
@@ -55,7 +55,13 @@ rank, **Barracks** offers **Enter Prestige**: rank and XP start over and you get
 one of 10 prestige emblems.
 
 When another player kills you, the kill cam replays it from their view. Click to
-skip it, or turn it off in Options.
+skip it. When a match ends on a kill, everyone sees the final kill cam before the
+scoreboard. Air support kills are shown from above the victim. Both can be turned
+off in Options.
+
+Sprinting lasts about four seconds. A bar appears while stamina is missing, and if
+you run dry you have to recover a little before sprinting again. Health comes back
+after a few quiet seconds; the screen edges turn red when you are low.
 
 XP and prestige are saved in your own game config (`hl_xp`, `hl_prestige`), and
 servers trust what the client reports, so treat ranks as cosmetic.
@@ -66,17 +72,18 @@ Each gun has its own challenges, listed in the **Challenges** menu. Kills with i
 unlock attachments (red dot, silencer, grip, extended mags, ACOG, grenade
 launcher, depending on the gun) and headshots unlock camos, from Woodland up to
 Gold. Equip one attachment and one camo per gun in **Create a Class**. Attachments
-and camos are off in Gun Game.
+and camos are off in Gun Game, apart from the gold knife you get for the last kill.
 
 | Kills in one life | Killstreak | Key |
 |---|---|---|
 | 5 | Air strike | 4 |
 | 7 | Attack helicopter | 5 |
 | 11 | AC-130, which you gun yourself (1 / 2 / 3 picks the cannon) | 6 |
-| 25 | MOAB, which kills every enemy without ending the match | 7 |
+| 25 | MOAB, which kills every enemy, and can win the match | 7 |
 
-Earned streaks stack and are kept until you use them. Their kills count towards
-your streak, which starts over after 25. The grenade launcher fires with B or
+Earned streaks stack until you use them or the match ends. Their kills count
+towards your streak, which starts over after 25. While you are on the AC-130 your
+body stays on the ground and can be killed; you keep the guns until your time is up. The grenade launcher fires with B or
 the middle mouse button.
 
 ## Multiplayer

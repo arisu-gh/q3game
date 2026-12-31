@@ -308,7 +308,7 @@ static float PM_CmdScale( usercmd_t *cmd ) {
 	scale *= bg_weapons[pm->ps->weapon].moveScale;
 	scale *= 1.0f - 0.00045f * pm->ps->stats[STAT_ADS];
 	if ( pm->ps->pm_flags & PMF_SPRINTING ) {
-		scale *= 1.4f;
+		scale *= 1.25f;
 	}
 
 	return scale;
@@ -1531,11 +1531,24 @@ static void PM_AimAndSprint( void ) {
 
 	sprint = ( pm->cmd.buttons & BUTTON_SPRINT ) && pm->cmd.forwardmove > 0
 		&& !( pm->cmd.buttons & ( BUTTON_ATTACK | BUTTON_ADS ) )
-		&& !( pm->ps->pm_flags & PMF_DUCKED ) && pm->ps->weaponstate != WEAPON_RELOADING;
+		&& !( pm->ps->pm_flags & PMF_DUCKED ) && pm->ps->weaponstate != WEAPON_RELOADING
+		&& !( pm->ps->stats[STAT_FLAGS] & FLAG_WINDED );
 	if ( sprint ) {
 		pm->ps->pm_flags |= PMF_SPRINTING;
+		pm->ps->ammo[HL_STAMINA] -= pml.msec;
+		if ( pm->ps->ammo[HL_STAMINA] <= 0 ) {
+			pm->ps->ammo[HL_STAMINA] = 0;
+			pm->ps->stats[STAT_FLAGS] |= FLAG_WINDED;
+		}
 	} else {
 		pm->ps->pm_flags &= ~PMF_SPRINTING;
+		pm->ps->ammo[HL_STAMINA] += pml.msec * 2 / 3;
+		if ( pm->ps->ammo[HL_STAMINA] > STAMINA_MAX ) {
+			pm->ps->ammo[HL_STAMINA] = STAMINA_MAX;
+		}
+		if ( pm->ps->ammo[HL_STAMINA] >= STAMINA_RECOVER ) {
+			pm->ps->stats[STAT_FLAGS] &= ~FLAG_WINDED;
+		}
 	}
 
 	aim = ( pm->cmd.buttons & BUTTON_ADS ) && pm->ps->weapon > WP_KNIFE
@@ -1776,7 +1789,8 @@ void PM_UpdateViewAngles( playerState_t *ps, const usercmd_t *cmd ) {
 		return;		// no view changes at all
 	}
 
-	if ( ps->pm_type != PM_SPECTATOR && ps->stats[STAT_HEALTH] <= 0 ) {
+	// the gunner keeps aiming even if the body on the ground is dead
+	if ( ps->pm_type != PM_SPECTATOR && ps->stats[STAT_HEALTH] <= 0 && !( ps->stats[STAT_FLAGS] & FLAG_GUNSHIP ) ) {
 		return;		// no view changes at all
 	}
 
