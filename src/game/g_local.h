@@ -4,7 +4,7 @@
 
 #define FRAMETIME		100
 #define HISTORY			32
-#define MAX_NODES		640
+#define MAX_NODES		2048
 #define MAX_LINKS		10
 #define MAX_PATH		96
 
@@ -63,8 +63,12 @@ struct gclient_s {
 	botState_t	bot;
 
 	int			streak;				// kills since the last death
+	int			stat[NUM_STATS];	// not yet sent to the player
 	int			held[NUM_STREAKS];	// earned and not yet used, kept until spent
 	int			botStreakTime;
+
+	int			useStart;			// planting or defusing since, 0 if not
+	vec3_t		useOrigin;
 
 	int			gunshipEnd;			// level.time the AC-130 run finishes, 0 if not gunning
 	int			gunshipNext[NUM_SHIP_GUNS];	// each cannon reloads on its own
@@ -114,6 +118,11 @@ typedef struct {
 	qboolean	winKill;
 	int			killVictim, killAttacker, killMod, killTime;
 	int			finalHold;		// extra intermission while it plays
+	// Search and Destroy, from the map
+	vec3_t		siteOrigin[2];
+	int			numSideSpawns[2];	// attackers, defenders
+	vec3_t		sideOrigin[2][16];
+	float		sideAngle[2][16];
 } level_locals_t;
 
 extern level_locals_t	level;
@@ -161,6 +170,8 @@ qboolean	G_IsStreakMod( int mod );
 void		G_StoreHistory( gentity_t *ent );
 qboolean	G_OnSameTeam( gentity_t *a, gentity_t *b );
 
+void		G_Stat( gentity_t *ent, int stat, int amount );
+
 // g_streaks.c
 void		G_StreakKill( gentity_t *attacker );
 void		G_SendStreaks( gentity_t *ent, int earned );
@@ -169,6 +180,19 @@ void		G_StreakFrame( void );
 void		G_EndGunship( gentity_t *ent );
 void		G_ClearStreakObjects( void );
 void		G_InitStreaks( void );
+
+// g_snd.c
+#define SNDBOT_URGENT	1		// matters more than chasing someone
+#define SNDBOT_USE		2		// hold use once there
+extern vmCvar_t	g_sndRounds;
+void		G_SndReset( void );
+int			G_SndSide( int team );
+qboolean	G_SndLive( void );
+qboolean	G_SndMustWait( void );
+void		G_SndFrame( void );
+qboolean	G_SndBotGoal( gentity_t *ent, vec3_t goal, int *flags );
+
+void		G_EndMatch( const char *reason );
 
 // g_bot.c
 void		G_CheckBots( void );

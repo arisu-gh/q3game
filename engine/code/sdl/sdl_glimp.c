@@ -117,118 +117,72 @@ void GLimp_LogComment( char *comment )
 
 /*
 ===============
-GLimp_CompareModes
-===============
-*/
-static int GLimp_CompareModes( const void *a, const void *b )
-{
-	const float ASPECT_EPSILON = 0.001f;
-	SDL_Rect *modeA = (SDL_Rect *)a;
-	SDL_Rect *modeB = (SDL_Rect *)b;
-	float aspectA = (float)modeA->w / (float)modeA->h;
-	float aspectB = (float)modeB->w / (float)modeB->h;
-	int areaA = modeA->w * modeA->h;
-	int areaB = modeB->w * modeB->h;
-	float aspectDiffA = fabs( aspectA - displayAspect );
-	float aspectDiffB = fabs( aspectB - displayAspect );
-	float aspectDiffsDiff = aspectDiffA - aspectDiffB;
-
-	if( aspectDiffsDiff > ASPECT_EPSILON )
-		return 1;
-	else if( aspectDiffsDiff < -ASPECT_EPSILON )
-		return -1;
-	else
-		return areaA - areaB;
-}
-
-
-/*
-===============
 GLimp_DetectAvailableModes
 ===============
 */
+// HARDLINE: list every size the display offers, plus the usual ones that fit on the desktop.
+// The stock code dropped modes whose pixel format differed from the window's, which left
+// the list empty on some systems, and many drivers only report the native size anyway.
+#define HL_MAX_MODES	22		// the menu reads the list into 256 characters
+
+static int HL_CompareSizes( const void *a, const void *b )
+{
+	const SDL_Rect *x = a, *y = b;
+
+	return x->w != y->w ? x->w - y->w : x->h - y->h;
+}
+
+static void HL_AddMode( SDL_Rect *modes, int *count, int max, int w, int h )
+{
+	int i;
+
+	if( w < 1024 || h < 600 || *count >= max )
+		return;
+	for( i = 0; i < *count; i++ )
+	{
+		if( modes[ i ].w == w && modes[ i ].h == h )
+			return;
+	}
+	modes[ *count ].w = w;
+	modes[ *count ].h = h;
+	( *count )++;
+}
+
 static void GLimp_DetectAvailableModes(void)
 {
-	int i, j;
+	static const int common[][2] = { { 1024, 768 }, { 1280, 720 }, { 1280, 800 }, { 1280, 1024 }, { 1366, 768 },
+		{ 1440, 900 }, { 1600, 900 }, { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 }, { 2560, 1080 },
+		{ 2560, 1440 }, { 3440, 1440 }, { 3840, 2160 } };
 	char buf[ MAX_STRING_CHARS ] = { 0 };
-	int numSDLModes;
-	SDL_Rect *modes;
-	int numModes = 0;
-
-	SDL_DisplayMode windowMode;
+	SDL_Rect modes[ 128 ];
+	SDL_DisplayMode mode, desktop;
+	int i, numModes = 0, first;
 	int display = SDL_GetWindowDisplayIndex( SDL_window );
+
 	if( display < 0 )
+		display = 0;
+	for( i = 0; i < SDL_GetNumDisplayModes( display ); i++ )
 	{
-		ri.Printf( PRINT_WARNING, "Couldn't get window display index, no resolutions detected: %s\n", SDL_GetError() );
-		return;
+		if( SDL_GetDisplayMode( display, i, &mode ) == 0 )
+			HL_AddMode( modes, &numModes, 100, mode.w, mode.h );
 	}
-	numSDLModes = SDL_GetNumDisplayModes( display );
-
-	if( SDL_GetWindowDisplayMode( SDL_window, &windowMode ) < 0 || numSDLModes <= 0 )
+	if( SDL_GetDesktopDisplayMode( display, &desktop ) == 0 )
 	{
-		ri.Printf( PRINT_WARNING, "Couldn't get window display mode, no resolutions detected: %s\n", SDL_GetError() );
-		return;
-	}
-
-	modes = SDL_calloc( (size_t)numSDLModes, sizeof( SDL_Rect ) );
-	if ( !modes )
-	{
-		ri.Error( ERR_FATAL, "Out of memory" );
-	}
-
-	for( i = 0; i < numSDLModes; i++ )
-	{
-		SDL_DisplayMode mode;
-
-		if( SDL_GetDisplayMode( display, i, &mode ) < 0 )
-			continue;
-
-		if( !mode.w || !mode.h )
+		HL_AddMode( modes, &numModes, 128, desktop.w, desktop.h );
+		for( i = 0; i < ARRAY_LEN( common ); i++ )
 		{
-			ri.Printf( PRINT_ALL, "Display supports any resolution\n" );
-			SDL_free( modes );
-			return;
+			if( common[ i ][ 0 ] <= desktop.w && common[ i ][ 1 ] <= desktop.h )
+				HL_AddMode( modes, &numModes, 128, common[ i ][ 0 ], common[ i ][ 1 ] );
 		}
-
-		if( windowMode.format != mode.format )
-			continue;
-
-		// SDL can give the same resolution with different refresh rates.
-		// Only list resolution once.
-		for( j = 0; j < numModes; j++ )
-		{
-			if( mode.w == modes[ j ].w && mode.h == modes[ j ].h )
-				break;
-		}
-
-		if( j != numModes )
-			continue;
-
-		modes[ numModes ].w = mode.w;
-		modes[ numModes ].h = mode.h;
-		numModes++;
 	}
+	qsort( modes, numModes, sizeof( SDL_Rect ), HL_CompareSizes );
 
-	if( numModes > 1 )
-		qsort( modes, numModes, sizeof( SDL_Rect ), GLimp_CompareModes );
+	first = numModes > HL_MAX_MODES ? numModes - HL_MAX_MODES : 0;
+	for( i = first; i < numModes; i++ )
+		Q_strcat( buf, sizeof( buf ), va( "%s%ux%u", i > first ? " " : "", modes[ i ].w, modes[ i ].h ) );
 
-	for( i = 0; i < numModes; i++ )
-	{
-		const char *newModeString = va( "%ux%u ", modes[ i ].w, modes[ i ].h );
-
-		if( strlen( newModeString ) < (int)sizeof( buf ) - strlen( buf ) )
-			Q_strcat( buf, sizeof( buf ), newModeString );
-		else
-			ri.Printf( PRINT_WARNING, "Skipping mode %ux%u, buffer too small\n", modes[ i ].w, modes[ i ].h );
-	}
-
-	if( *buf )
-	{
-		buf[ strlen( buf ) - 1 ] = 0;
-		ri.Printf( PRINT_ALL, "Available modes: '%s'\n", buf );
-		ri.Cvar_Set( "r_availableModes", buf );
-	}
-	SDL_free( modes );
+	ri.Printf( PRINT_ALL, "Available modes: '%s'\n", buf );
+	ri.Cvar_Set( "r_availableModes", buf );
 }
 
 /*

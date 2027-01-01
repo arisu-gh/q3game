@@ -23,9 +23,42 @@ static void RankIcon( float x, float y, float size, int xp, int prestige ) {
 	Draw_Tinted( x, y, size, size, trap_R_RegisterShaderNoMip( BG_RankIcon( BG_RankForXP( xp ), prestige ) ), colWhite );
 }
 
+// the Search and Destroy round, as the server last described it
+static struct {
+	int		state, timer, attack, carrier, site, round, hasBomb;
+	vec3_t	bomb, sites[2];
+} snd;
+
+static void ParseSnd( void ) {
+	char		*p, *tok;
+	int			i, v[10];
+
+	p = (char *)CG_ConfigString( CS_SND );
+	for ( i = 0 ; i < 10 ; i++ ) {
+		tok = COM_Parse( &p );
+		v[i] = atoi( tok );
+	}
+	snd.state = v[0];
+	snd.timer = v[1];
+	snd.attack = v[2];
+	snd.carrier = v[3];
+	snd.site = v[4];
+	snd.round = v[5];
+	snd.hasBomb = v[6];
+	VectorSet( snd.bomb, v[7], v[8], v[9] );
+	p = (char *)CG_ConfigString( CS_SND_SITES );
+	for ( i = 0 ; i < 6 ; i++ ) {
+		tok = COM_Parse( &p );
+		snd.sites[i / 3][i % 3] = atof( tok );
+	}
+}
+
 static const char *Clock( void ) {
 	int		msec;
 
+	if ( cgs.gametype == GT_SND ) {
+		return va( "Round %i", snd.round ? snd.round : 1 );
+	}
 	msec = cg.time - cgs.levelStartTime;
 	if ( cgs.timelimit ) {
 		msec = cgs.timelimit * 60000 - msec;
@@ -37,7 +70,7 @@ static const char *Clock( void ) {
 }
 
 static const char *ModeName( void ) {
-	return cgs.gametype == GT_TEAM ? "TEAM DEATHMATCH" : cgs.gametype == GT_GUNGAME ? "GUN GAME" : "FREE FOR ALL";
+	return cgs.gametype == GT_SND ? "SEARCH AND DESTROY" : cgs.gametype == GT_TEAM ? "TEAM DEATHMATCH" : cgs.gametype == GT_GUNGAME ? "GUN GAME" : "FREE FOR ALL";
 }
 
 static int GGLevel( int score ) {
@@ -293,11 +326,14 @@ static void ScoreBars( void ) {
 
 	me = cg.snap->ps.persistant[PERS_SCORE];
 	limit = cgs.fraglimit > 0 ? cgs.fraglimit : 30;
-	if ( cgs.gametype == GT_TEAM ) {
+	if ( cgs.gametype == GT_SND ) {
+		limit = cgs.sndRounds > 0 ? cgs.sndRounds : 6;
+	}
+	if ( TEAM_GAME( cgs.gametype ) ) {
 		i = cg.snap->ps.persistant[PERS_TEAM] == TEAM_BLUE;
 		mine = i ? cgs.scores2 : cgs.scores1;
 		theirs = i ? cgs.scores1 : cgs.scores2;
-		note = va( "First to %i", limit );
+		note = va( cgs.gametype == GT_SND ? "First to %i rounds" : "First to %i", limit );
 	} else if ( cgs.gametype == GT_GUNGAME ) {
 		mine = GGLevel( me );
 		theirs = GGLevel( cgs.scores1 );
@@ -504,9 +540,9 @@ static void Scoreboard( void ) {
 	Draw_Head( x + 14, y + 5, 19, colYellow, over[0] ? over : ModeName(), 0 );
 	Draw_Text( x + BOARD_W - 14, y + 11, 12, colDim,
 		va( "%s   -   %s   -   first to %i", cgs.mapname, Clock(),
-			cgs.gametype == GT_GUNGAME ? NUM_GG_LEVELS : cgs.fraglimit ), 2 );
+			cgs.gametype == GT_GUNGAME ? NUM_GG_LEVELS : cgs.gametype == GT_SND ? cgs.sndRounds : cgs.fraglimit ), 2 );
 	y += 34;
-	if ( cgs.gametype == GT_TEAM ) {
+	if ( TEAM_GAME( cgs.gametype ) ) {
 		y = TeamList( y, TEAM_RED, red, "RED", cgs.scores1 );
 		y = TeamList( y, TEAM_BLUE, blue, "BLUE", cgs.scores2 );
 	} else {
@@ -678,7 +714,88 @@ static void KillcamOverlay( void ) {
 	Draw_Text( left + 40, 416, 18, colWhite, ci->name, 0 );
 	Draw_Text( left + 40, 437, 11, colDim, va( "%s   -   %s", BG_RankName( BG_RankForXP( ci->xp ) ), CG_ModName( cg.kcMod ) ), 0 );
 	if ( !cg.kcFinal ) {
-		Draw_Text( cx, 460, 11, colText, "Click to skip and respawn", 1 );
+		Draw_Text( cx, 460, 11, colText, cgs.gametype == GT_SND ? "Click to skip" : "Click to skip and respawn", 1 );
+	}
+}
+
+// an A or B flag floating over its spot in the world
+static void Marker( const vec3_t at, const char *label, const float *col ) {
+	vec3_t	p, d;
+	float	x, y;
+
+	VectorCopy( at, p );
+	p[2] += 56;
+	if ( !Project( p, &x, &y ) || x < 0 || x > scr_w || y < 40 || y > 440 ) {
+		return;
+	}
+	Draw_Rect( x - 9, y - 9, 18, 18, colPanel );
+	Draw_Text( x, y - 8, 13, col, label, 1 );
+	VectorSubtract( at, cg.predicted.origin, d );
+	Draw_Text( x, y + 11, 9, colDim, va( "%i m", (int)( VectorLength( d ) / 39 ) ), 1 );
+}
+
+static void SndHud( void ) {
+	float		cx = scr_w / 2, f, dx, dy;
+	int			left, i, team, attacking, dead;
+	const char	*prompt = NULL;
+
+	team = cg.snap->ps.persistant[PERS_TEAM];
+	attacking = team == snd.attack;
+	dead = cg.snap->ps.stats[STAT_HEALTH] <= 0;
+	left = snd.timer - cg.time;
+	if ( left < 0 ) {
+		left = 0;
+	}
+	if ( snd.state == SND_PLANTED ) {
+		Draw_Head( cx, 40, 20, colRed, va( "BOMB  0:%02i", ( left + 999 ) / 1000 ), 1 );
+		// beeps come faster as it runs down
+		if ( cg.time >= cg.nextBeep ) {
+			cg.nextBeep = cg.time + ( left > 20000 ? 1000 : left > 8000 ? 500 : 200 );
+			trap_S_StartSound( snd.bomb, ENTITYNUM_WORLD, CHAN_AUTO, media.beep );
+		}
+	} else if ( snd.state == SND_PLAY ) {
+		Draw_Head( cx, 40, 20, colWhite, va( "%i:%02i", left / 60000, ( left / 1000 ) % 60 ), 1 );
+	} else {
+		Draw_Head( cx, 40, 16, colDim, snd.state == SND_WAIT ? "GET READY" : "ROUND OVER", 1 );
+	}
+	if ( team != TEAM_SPECTATOR && snd.state != SND_WAIT && !dead ) {
+		Draw_Text( cx, 62, 11, attacking ? colYellow : colGreen, attacking ? "ATTACK  -  destroy A or B" : "DEFEND  -  protect A and B", 1 );
+	}
+
+	if ( snd.state == SND_PLANTED ) {
+		Marker( snd.bomb, snd.site ? "B" : "A", colRed );
+	} else {
+		for ( i = 0 ; i < 2 ; i++ ) {
+			Marker( snd.sites[i], i ? "B" : "A", attacking ? colYellow : colGreen );
+		}
+		if ( snd.hasBomb && attacking ) {
+			Marker( snd.bomb, "BOMB", colYellow );
+		}
+	}
+	if ( dead ) {
+		cg.progMsec = 0;
+		return;
+	}
+	if ( snd.state == SND_PLAY && snd.carrier == cg.snap->ps.clientNum ) {
+		Draw_Text( scr_w - 20, 366, 12, colYellow, "You have the bomb", 2 );
+		for ( i = 0 ; i < 2 ; i++ ) {
+			dx = cg.predicted.origin[0] - snd.sites[i][0];
+			dy = cg.predicted.origin[1] - snd.sites[i][1];
+			if ( dx * dx + dy * dy < 104 * 104 ) {
+				prompt = "Hold E / X to plant";
+			}
+		}
+	} else if ( snd.state == SND_PLANTED && !attacking && Distance( cg.predicted.origin, snd.bomb ) < 72 ) {
+		prompt = "Hold E / X to defuse";
+	}
+	if ( cg.progMsec > 0 ) {
+		f = (float)( cg.time - cg.progStart ) / cg.progMsec;
+		f = f < 0 ? 0 : f > 1 ? 1 : f;
+		Draw_Text( cx, 330, 12, colWhite, snd.state == SND_PLANTED ? "Defusing" : "Planting", 1 );
+		Draw_Rect( cx - 70, 348, 140, 6, colPanel );
+		Draw_Rect( cx - 70, 348, 140 * f, 6, colYellow );
+	} else if ( prompt ) {
+		Draw_Text( cx, 336, 13, colWhite, prompt, 1 );
 	}
 }
 
@@ -695,6 +812,9 @@ void CG_DrawHud( void ) {
 	trap_Cvar_Update( &cg_prestige );
 	if ( !cg_draw2D.integer ) {
 		return;
+	}
+	if ( cgs.gametype == GT_SND ) {
+		ParseSnd();
 	}
 	over = CG_ConfigString( CS_INTERMISSION )[0] != 0;
 	dead = cg.snap->ps.stats[STAT_HEALTH] <= 0;
@@ -764,7 +884,15 @@ void CG_DrawHud( void ) {
 	if ( cg.centerTime && cg.time - cg.centerTime < 3000 && cg.time >= cg.centerTime ) {
 		Draw_Text( scr_w / 2, 62, 15, colWhite, cg.centerText, 1 );
 	}
-	if ( dead && cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
+	if ( cgs.gametype == GT_SND && !cg.showScores ) {
+		SndHud();
+	}
+	if ( dead && cgs.gametype == GT_SND ) {
+		if ( cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
+			Draw_Text( scr_w / 2, 344, 12, colDim, cg.chase >= 0
+				? va( "Watching %s   -   click for the next", cgs.clients[cg.chase].name ) : "Waiting for the next round", 1 );
+		}
+	} else if ( dead && cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
 		Draw_Text( scr_w / 2, 344, 12, colDim, cgs.gametype == GT_GUNGAME ? "Click to respawn"
 			: "Click to respawn   -   [L] change class", 1 );
 	}

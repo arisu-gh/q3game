@@ -27,6 +27,8 @@ class Map:
     def __init__(self, name, half_x, half_y, floor_tex):
         self.name, self.hx, self.hy = name, half_x, half_y
         self.boxes, self.spawns, self.lights = [], [], []
+        self.sites, self.sides = [], {'attack': [], 'defend': []}     # Search and Destroy
+        self.luxel, self.spacing = 4.0, 112      # big maps use coarser lightmaps and bot graphs
         self.box(-half_x, -half_y, -32, half_x, half_y, 0, floor_tex)
 
     def box(self, x0, y0, z0, x1, y1, z1, tex, mirror=False, clip=False):
@@ -45,6 +47,28 @@ class Map:
         self.spawns.append((x, y, z + 25, angle))
         if mirror:
             self.spawns.append((-x, -y, z + 25, (angle + 180) % 360))
+
+    def site(self, x, y, r=96):
+        """a bomb site (A first, then B), outlined in hazard stripes"""
+        self.sites.append((x, y, 25))
+        for a in ((x - r, y - r, x + r, y - r + 10), (x - r, y + r - 10, x + r, y + r),
+                  (x - r, y - r + 10, x - r + 10, y + r - 10), (x + r - 10, y - r + 10, x + r, y + r - 10)):
+            self.deco(a[0], a[1], 0, a[2], a[3], 0.6, 'hazard')
+
+    def side(self, name, x, y0, angle, count=10, step=80):
+        for i in range(count):
+            self.sides[name].append((x, y0 + i * step, 25, angle))
+
+    def check(self):
+        """nothing may sit inside a spawn or a bomb site"""
+        solid = [b for b in self.boxes if not b.detail and not b.sky]
+        points = [(s, 17) for s in self.spawns] + [(s, 17) for l in self.sides.values() for s in l] + [(s, 48) for s in self.sites]
+        for p, r in points:
+            z = p[2] - 24
+            for b in solid:
+                if (b.mn[0] < p[0] + r and b.mx[0] > p[0] - r and b.mn[1] < p[1] + r and b.mx[1] > p[1] - r
+                        and b.mn[2] < z + 56 and b.mx[2] > z + 0.5):
+                    raise ValueError('%s: (%d, %d) is inside %s %s %s' % (self.name, p[0], p[1], b.tex, b.mn, b.mx))
 
     def stairs(self, x, y, z_top, width, direction, tex='metal', mirror=False, z0=0):
         """steps of 16 rising toward `direction`, ending at (x, y) at height z_top"""
@@ -245,6 +269,9 @@ def build_nav(m, spacing=112):
 
 # -------------------------------------------------------------------- BSP
 def compile_map(m, outpath):
+    global LUXEL
+    LUXEL = m.luxel
+    m.check()
     boxes = m.boxes
     shaders, shader_ix = [], {}
     def shader(name, surf=0, cont=1):
@@ -313,7 +340,7 @@ def compile_map(m, outpath):
             lmst = [((lx + 0.5) / PAGE, (ly + 0.5) / PAGE), ((lx + w - 0.5) / PAGE, (ly + 0.5) / PAGE),
                     ((lx + w - 0.5) / PAGE, (ly + h - 0.5) / PAGE), ((lx + 0.5) / PAGE, (ly + h - 0.5) / PAGE)]
         for k, p in enumerate(corners):
-            rep = 256.0 if b.tex.endswith(('asphalt', 'dirt')) else 128.0
+            rep = 256.0 if b.tex.endswith(('asphalt', 'dirt', 'grass')) else 128.0
             flip = s if ax == 0 else -s      # keep lettering readable from outside
             st = (flip * p[u] / rep, -p[v] / rep) if ax < 2 else (p[0] / rep, -p[1] / rep)
             verts.append(struct.pack('<3f2f2f3f4B', *p, *st, *lmst[k], *normal, 255, 255, 255, 255))
@@ -391,10 +418,17 @@ def compile_map(m, outpath):
         grid += bytes((*amb, *direct, lat, lng))
 
     # ---- entities
-    nav, links = build_nav(m)
+    nav, links = build_nav(m, m.spacing)
+    for p in m.sites:
+        assert min(math.hypot(n[0] - p[0], n[1] - p[1]) for n in nav if n[2] < 8) < 180, (m.name, 'site out of reach', p)
     ents = ['{\n"classname" "worldspawn"\n"message" "%s"\n}\n' % m.name]
     for x, y, z, a in m.spawns:
         ents.append('{\n"classname" "info_player_deathmatch"\n"origin" "%d %d %d"\n"angle" "%d"\n}\n' % (x, y, z, a))
+    for side, spawns in m.sides.items():
+        for x, y, z, a in spawns:
+            ents.append('{\n"classname" "hl_%s"\n"origin" "%d %d %d"\n"angle" "%d"\n}\n' % (side, x, y, z, a))
+    for letter, (x, y, z) in zip('ab', m.sites):
+        ents.append('{\n"classname" "hl_site_%s"\n"origin" "%d %d %d"\n}\n' % (letter, x, y, z))
     for (x, y, z), l in zip(nav, links):
         ents.append('{\n"classname" "hl_node"\n"origin" "%d %d %d"\n"links" "%s"\n}\n' % (x, y, z + 25, ' '.join(map(str, l))))
     ent = ''.join(ents).encode() + b'\0'
@@ -535,6 +569,8 @@ def depot():
     for y, a in ((-800, 45), (-560, 20), (-200, 0), (120, 0), (440, 0), (880, -30)):
         m.spawn(-1190, y, a)
     m.spawn(-700, -860, 60); m.spawn(-250, 880, -60)
+    m.site(900, 560); m.site(800, -640)
+    m.side('attack', -1200, -360, 0); m.side('defend', 1200, -360, 180)
     return m
 
 def house(m, x0, y0, x1, y1, tex, doors, h=128, mirror=True):
@@ -596,10 +632,190 @@ def outpost():
     for x, y, a in ((-1120, -600, 20), (-1120, -200, 0), (-1120, 200, 0), (-1120, 800, -20), (-850, 1100, -70),
                     (-250, 1100, -90), (500, 1100, -90), (-640, 440, -90)):
         m.spawn(x, y, a)
+    m.site(740, 330); m.site(560, -540)
+    m.side('attack', -1150, -360, 0); m.side('defend', 1150, -360, 180)
+    return m
+
+def wall(m, x0, x1, y0, y1, tex, openings, top=128):
+    """a wall running along x with (from, to, sill, head) openings in it, mirrored"""
+    at = x0
+    for p, q, z0, z1 in sorted(openings):
+        m.box(at, y0, 0, p, y1, top, tex, True)
+        if z0 > 0:
+            m.box(p, y0, 0, q, y1, z0, tex, True)
+        m.box(p, y0, z1, q, y1, top, tex, True)
+        at = q
+    m.box(at, y0, 0, x1, y1, top, tex, True)
+
+def window(m, x0, x1, y, out, z0, z1, pane=False):
+    """a white frame around an opening in the wall face at y; `out` is -1 or 1. Upper floors get glass too."""
+    ya, yb = sorted((y, y + out * 3))
+    for a in ((x0 - 6, x1 + 6, z1, z1 + 6), (x0 - 6, x1 + 6, z0 - 6, z0), (x0 - 6, x0, z0, z1), (x1, x1 + 6, z0, z1)):
+        m.deco(a[0], ya, a[2], a[1], yb, a[3], 'whitewood', True)
+    if pane:
+        g = sorted((y, y + out * 1.5))
+        m.deco(x0, g[0], z0, x1, g[1], z1, 'glass', True)
+        m.deco((x0 + x1) / 2 - 2, ya, z0, (x0 + x1) / 2 + 2, yb, z1, 'whitewood', True)
+
+def home(m, cx, tex, door):
+    """a two storey house on the north side of the street (and its twin on the south):
+    a walk through ground floor, shuttered upper floor and a pitched roof"""
+    x0, x1, y0, y1, t = cx - 300, cx + 300, 520, 1000, 16
+    front = [(cx + door - 44, cx + door + 44, 0, 104)]
+    front += [(cx + k - 52, cx + k + 52, 40, 92) for k in (-190, 190, 0) if abs(k - door) > 130]
+    wall(m, x0, x1, y0, y0 + t, tex, front)
+    back = cx - door
+    wall(m, x0, x1, y1 - t, y1, tex, [(back - 44, back + 44, 0, 104), (cx + (190 if back < cx + 1 else -190) - 52,
+                                      cx + (190 if back < cx + 1 else -190) + 52, 40, 92)])
+    for xa in (x0, x1 - t):      # side walls with one window
+        for b in ((y0 + t, 700, 0, 128), (700, 820, 0, 40), (700, 820, 92, 128), (820, y1 - t, 0, 128)):
+            m.box(xa, b[0], b[2], xa + t, b[1], b[3], tex, True)
+    m.box(x0, y0, 128, x1, y1, 240, tex, True)                  # upper floor
+    m.deco(x0 - 4, y0 - 4, 128, x1 + 4, y0, 140, 'whitewood', True)
+    for p, q, z0, z1 in front:
+        window(m, p, q, y0, -1, max(z0, 6), z1)
+    for k in (-190, 0, 190):
+        window(m, cx + k - 46, cx + k + 46, y0, -1, 164, 216, True)
+        window(m, cx + k - 46, cx + k + 46, y1, 1, 164, 216, True)
+    for i in range(7):                                          # pitched roof and chimney
+        m.box(x0 - 20, y0 - 20 + i * 36, 240 + i * 20, x1 + 20, y1 + 20 - i * 36, 260 + i * 20, 'shingle', True)
+    m.box(x1 - 110, 800, 260, x1 - 62, 848, 420, 'brick', True)
+    # porch roof on two posts, and the path to the pavement
+    d = cx + door
+    m.box(d - 90, y0 - 80, 116, d + 90, y0, 128, 'shingle', True)
+    for px in (d - 88, d + 76):
+        m.box(px, y0 - 78, 0, px + 12, y0 - 66, 116, 'whitewood', True)
+    m.deco(d - 40, 360, 0, d + 40, y0, 0.3, 'concrete', True)
+    # something to hide behind indoors
+    m.box(cx - 60, 740, 0, cx + 60, 780, 40, 'crate', True)
+
+def car(m, x, y, color, along='x'):
+    """a parked car (length runs along x unless told otherwise)"""
+    def part(a0, b0, z0, a1, b1, z1, tex, solid=True):
+        if along == 'x':
+            (m.box if solid else m.deco)(x + a0, y + b0, z0, x + a1, y + b1, z1, tex, True)
+        else:
+            (m.box if solid else m.deco)(x + b0, y + a0, z0, x + b1, y + a1, z1, tex, True)
+    part(-96, -44, 14, 96, 44, 46, 'car_' + color)
+    part(-52, -40, 46, 40, 40, 74, 'glass')
+    part(-48, -42, 74, 36, 42, 80, 'car_' + color)
+    part(-92, -40, 0, 92, 40, 14, 'trim')
+    for a in (-66, 66):
+        for b in (-48, 40):
+            part(a - 18, b, 0, a + 18, b + 8, 30, 'black', False)
+
+def township():
+    """one long suburban street with houses both sides and back yards to flank through.
+    Everything mirrors through the centre."""
+    m = Map('township', 2600, 1500, 'grass')
+    m.luxel, m.spacing = 8.0, 112
+    m.enclose('brick')
+    # road, kerbs and pavements
+    m.deco(-2600, -270, 0, 2600, 270, 0.3, 'asphalt')
+    for y0, y1 in ((270, 370), (-370, -270)):
+        m.deco(-2600, y0, 0, 2600, y1, 0.5, 'concrete')
+    for x in range(-2500, 2500, 220):
+        m.deco(x, -5, 0, x + 110, 5, 0.6, 'paint')
+    for cx, tex, door in ((-1720, 'siding_yellow', 120), (-860, 'siding_white', -150), (0, 'siding_blue', 0),
+                          (860, 'brick', 150), (1720, 'siding_white', -120)):
+        home(m, cx, tex, door)
+    # low garden fences with a gap for each path
+    for a, b in ((-2020, -1670), (-1530, -1080), (-940, -560), (-260, -110), (110, 300), (640, 940), (1080, 1520), (1680, 2020)):
+        m.box(a, 376, 0, b, 388, 40, 'whitewood', True)
+    # between the houses: fences that leave a way through
+    for x, side in ((-1290, 0), (-430, 1), (430, 0), (1290, 1)):
+        m.box(x - 130 + side * 110, 760, 0, x + 20 + side * 110, 772, 96, 'crate', True)
+    # back yards: sheds, fences and clutter
+    for x in (-1700, -300, 700, 1900):
+        m.box(x, 1330, 0, x + 180, 1480, 112, 'siding_white', True)
+        m.box(x - 10, 1320, 112, x + 190, 1490, 126, 'shingle', True)
+    for x in (-2100, -860, 180, 1010, 1620):
+        m.box(x, 1150, 0, x + 16, 1500, 72, 'crate', True)
+    for c in ((-1130, 1240, 48), (-1082, 1240, 32), (-560, 1380, 48), (460, 1180, 40), (1500, 1300, 48),
+              (2150, 1150, 40), (-2350, 900, 48)):
+        crate(m, c[0], c[1], c[2])
+    # the street: parked cars, a removal lorry and a container across the middle
+    for x, y, color in ((-1900, 190, 'red'), (-1150, -40, 'white'), (-560, 200, 'blue'), (700, 190, 'red'),
+                        (1300, 60, 'blue'), (2000, 210, 'white')):
+        car(m, x, y, color)
+    container(m, 0, 60, 'x', 'grey')
+    for b in ((-1480, 120, -1340, 152), (380, -30, 412, 110), (1650, -180, 1682, -40)):
+        m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    for x, y, a in ((-2500, 1400, -45), (-2500, 800, 0), (-2500, 150, 0), (-1500, 1250, 0), (-700, 1200, -90),
+                    (100, 1400, -90), (900, 1300, -90), (2450, 1350, -135), (2500, 700, 180), (-2250, 460, 0),
+                    (-1290, 480, -90), (430, 480, -90)):
+        m.spawn(x, y, a)
+    m.site(1290, 1200); m.site(1290, -1200)
+    m.side('attack', -2470, -360, 0); m.side('defend', 2450, -360, 180)
+    dress(m)
+    return m
+
+def boxcar(m, x, y, color):
+    """a container on a flat wagon: low enough underneath to block sight, tall enough to hide behind"""
+    m.box(x - 140, y - 56, 0, x + 140, y + 56, 24, 'metal', True)
+    container(m, x, y, 'x', color, 24)
+
+def warehouse(m, x0, y0, x1, y1, tex):
+    """an open shed: wide doors front and back, pillars and a roof"""
+    for y in (y0, y1 - 16):
+        third = (x1 - x0) / 3
+        for a, b in ((x0, x0 + third - 80), (x0 + third + 80, x1 - third - 80), (x1 - third + 80, x1)):
+            m.box(a, y, 0, b, y + 16, 192, tex, True)
+    for x in (x0, x1 - 16):
+        mid = (y0 + y1) / 2
+        m.box(x, y0 + 16, 0, x + 16, mid - 64, 192, tex, True)
+        m.box(x, mid + 64, 0, x + 16, y1 - 16, 192, tex, True)
+        m.box(x, mid - 64, 112, x + 16, mid + 64, 192, tex, True)
+    m.box(x0, y0, 192, x1, y1, 208, 'roof', True)
+
+def railyard():
+    """freight trains in long lanes, warehouses either side and a footbridge over the middle"""
+    m = Map('railyard', 2800, 1600, 'dirt')
+    m.luxel, m.spacing = 8.0, 144
+    m.enclose('concrete')
+    for y in (-640, -220, 220, 640):
+        for dy in (-40, 32):
+            m.deco(-2800, y + dy, 0, 2800, y + dy + 8, 4, 'metal')
+        for x in range(-2760, 2760, 96):
+            m.deco(x, y - 60, 0, x + 24, y + 60, 2, 'trim')
+    # trains (north two tracks; the south two are their mirror image)
+    for x, y, color in ((-1900, 220, 'red'), (-1610, 220, 'grey'), (-700, 220, 'blue'), (480, 220, 'green'),
+                        (770, 220, 'yellow'), (1900, 220, 'grey'), (-1200, 640, 'yellow'), (-200, 640, 'red'),
+                        (90, 640, 'grey'), (1250, 640, 'blue'), (2150, 640, 'red')):
+        boxcar(m, x, y, color)
+    warehouse(m, -1750, 940, -750, 1460, 'brick')
+    warehouse(m, 250, 1000, 1050, 1500, 'plaster')
+    for c in ((-1500, 1100, 64), (-1436, 1100, 40), (-1000, 1300, 64), (500, 1150, 64), (820, 1350, 48),
+              (868, 1350, 32), (-2300, 420, 48), (-1150, 420, 40), (150, 420, 48), (1550, 450, 40),
+              (2400, 420, 48), (-2500, 900, 48), (1350, 1050, 40), (-300, 1100, 48), (-252, 1100, 32),
+              (1800, 830, 40), (-450, 40, 40)):
+        crate(m, c[0], c[1], c[2])
+    for x, y, along, color in ((-2200, 1200, 'y', 'green'), (-380, 1400, 'x', 'blue'), (1900, 1300, 'x', 'yellow'),
+                               (2350, 950, 'y', 'blue')):
+        container(m, x, y, along, color)
+    for b in ((-2350, -90, -2318, 90), (-1100, -20, -960, 12), (1100, 850, 1132, 990), (1650, 1000, 1682, 1180),
+              (-640, 860, -500, 892), (2000, 1100, 2140, 1132)):
+        m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
+    # footbridge over all four tracks
+    m.box(-56, -880, 160, 56, 880, 176, 'metal')
+    for y in (-872, -448, -16, 416, 840):
+        m.box(-56, y, 0, -40, y + 32, 160, 'trim')
+        m.box(40, y, 0, 56, y + 32, 160, 'trim')
+    for x in (-56, 48):
+        m.box(x, -880, 176, x + 8, 880, 212, 'hazard')
+    m.stairs(-56, 824, 176, 96, '+x', 'metal', mirror=True)
+    m.box(-56, 872, 176, 56, 880, 212, 'hazard', True)
+    dress(m)
+    for x, y, a in ((-2700, 1450, -45), (-2700, 900, 0), (-2700, 420, 0), (-1900, 1500, -90), (-500, 1500, -90),
+                    (100, 1450, -90), (1450, 1500, -90), (2400, 1500, -90), (2700, 850, 180), (-1250, 1200, -90),
+                    (600, 1300, -90), (-900, 430, 0)):
+        m.spawn(x, y, a)
+    m.site(1500, 840); m.site(1500, -840)
+    m.side('attack', -2660, -360, 0); m.side('defend', 2650, -360, 180)
     return m
 
 def build(root):
     os.makedirs(os.path.join(root, 'maps'), exist_ok=True)
-    for fn in (depot, outpost):
+    for fn in (depot, outpost, township, railyard):
         m = fn()
         compile_map(m, os.path.join(root, 'maps', m.name + '.bsp'))

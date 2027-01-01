@@ -104,6 +104,7 @@ static void G_UpdateCvars( void ) {
 	trap_Cvar_Update( &g_gravity );
 	trap_Cvar_Update( &g_speed );
 	trap_Cvar_Update( &g_friendlyFire );
+	trap_Cvar_Update( &g_sndRounds );
 }
 
 // reads the map's entity string: spawn points and bot navigation nodes
@@ -146,6 +147,16 @@ static void G_ParseEntities( void ) {
 			VectorCopy( origin, level.spawnOrigin[level.numSpawns] );
 			level.spawnAngle[level.numSpawns] = angle;
 			level.numSpawns++;
+		} else if ( !Q_stricmp( classname, "hl_attack" ) || !Q_stricmp( classname, "hl_defend" ) ) {
+			int		side = !Q_stricmp( classname, "hl_defend" );
+
+			if ( level.numSideSpawns[side] < 16 ) {
+				VectorCopy( origin, level.sideOrigin[side][level.numSideSpawns[side]] );
+				level.sideAngle[side][level.numSideSpawns[side]] = angle;
+				level.numSideSpawns[side]++;
+			}
+		} else if ( !Q_stricmp( classname, "hl_site_a" ) || !Q_stricmp( classname, "hl_site_b" ) ) {
+			VectorCopy( origin, level.siteOrigin[!Q_stricmp( classname, "hl_site_b" )] );
 		} else if ( !Q_stricmp( classname, "hl_node" ) && level.numNodes < MAX_NODES ) {
 			VectorCopy( origin, level.nodeOrigin[level.numNodes] );
 			p = links;
@@ -172,7 +183,7 @@ static void G_InitGame( int levelTime, int randomSeed, int restart ) {
 
 	G_RegisterCvars();
 	if ( g_gametype.integer != GT_FFA && g_gametype.integer != GT_TEAM
-		&& g_gametype.integer != GT_GUNGAME ) {
+		&& g_gametype.integer != GT_GUNGAME && g_gametype.integer != GT_SND ) {
 		trap_Cvar_Set( "g_gametype", "0" );
 		g_gametype.integer = GT_FFA;
 	}
@@ -188,6 +199,7 @@ static void G_InitGame( int levelTime, int randomSeed, int restart ) {
 
 	G_ParseEntities();
 	G_InitStreaks();
+	G_SndReset();
 	G_Printf( "HARDLINE: %i spawns, %i nav nodes\n", level.numSpawns, level.numNodes );
 
 	trap_SetConfigstring( CS_SCORES1, "0" );
@@ -316,7 +328,7 @@ void G_CalculateRanks( void ) {
 			second = cl->ps.persistant[PERS_SCORE];
 		}
 	}
-	if ( g_gametype.integer == GT_TEAM ) {
+	if ( TEAM_GAME( g_gametype.integer ) ) {
 		best = level.teamScores[TEAM_RED];
 		second = level.teamScores[TEAM_BLUE];
 	}
@@ -324,7 +336,42 @@ void G_CalculateRanks( void ) {
 	trap_SetConfigstring( CS_SCORES2, va( "%i", second ) );
 }
 
-static void G_EndMatch( const char *reason ) {
+// career stats are gathered up and sent once a frame, so a MOAB cannot flood anyone
+void G_Stat( gentity_t *ent, int stat, int amount ) {
+	if ( !ent->client || ent->client->isBot ) {
+		return;
+	}
+	if ( stat == ST_BESTSTREAK ) {
+		if ( amount > ent->client->stat[stat] ) {
+			ent->client->stat[stat] = amount;
+		}
+	} else {
+		ent->client->stat[stat] += amount;
+	}
+}
+
+static void G_SendStats( void ) {
+	char	msg[256];
+	int		i, k, any;
+
+	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
+		if ( g_clients[i].connected != 2 ) {
+			continue;
+		}
+		any = 0;
+		Q_strncpyz( msg, "st", sizeof( msg ) );
+		for ( k = 0 ; k < NUM_STATS ; k++ ) {
+			any |= g_clients[i].stat[k];
+			Q_strcat( msg, sizeof( msg ), va( " %i", g_clients[i].stat[k] ) );
+		}
+		if ( any ) {
+			trap_SendServerCommand( i, msg );
+			memset( g_clients[i].stat, 0, sizeof( g_clients[i].stat ) );
+		}
+	}
+}
+
+void G_EndMatch( const char *reason ) {
 	int		i, won, winner;
 
 	// the winning team, or whoever has the most points
@@ -332,9 +379,11 @@ static void G_EndMatch( const char *reason ) {
 		: level.teamScores[TEAM_BLUE] > level.teamScores[TEAM_RED] ? TEAM_BLUE : -1;
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_clients[i].connected == 2 && g_clients[i].team != TEAM_SPECTATOR ) {
-			won = g_gametype.integer == GT_TEAM ? g_clients[i].team == winner
+			won = TEAM_GAME( g_gametype.integer ) ? g_clients[i].team == winner
 				: g_clients[i].ps.persistant[PERS_RANK] == 0;
 			G_GiveXP( &g_entities[i], won ? XP_MATCH + XP_WIN : XP_MATCH, won ? "Victory" : "Match Complete" );
+			G_Stat( &g_entities[i], ST_MATCHES, 1 );
+			G_Stat( &g_entities[i], ST_WINS, won ? 1 : 0 );
 		}
 	}
 
@@ -371,6 +420,7 @@ static void G_NewMatch( void ) {
 	level.startTime = level.time;
 	trap_SetConfigstring( CS_LEVEL_START_TIME, va( "%i", level.startTime ) );
 	trap_SetConfigstring( CS_INTERMISSION, "" );
+	G_SndReset();
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_clients[i].connected != 2 ) {
 			continue;
@@ -398,6 +448,9 @@ static void G_CheckExitRules( void ) {
 			G_NewMatch();
 		}
 		return;
+	}
+	if ( g_gametype.integer == GT_SND ) {
+		return;		// rounds decide it, see g_snd.c
 	}
 	if ( g_gametype.integer == GT_GUNGAME ) {
 		for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
@@ -440,7 +493,7 @@ static void G_FinalCamVisibility( void ) {
 
 	best = level.teamScores[TEAM_RED] > level.teamScores[TEAM_BLUE]
 		? level.teamScores[TEAM_RED] : level.teamScores[TEAM_BLUE];
-	for ( i = 0 ; g_gametype.integer != GT_TEAM && i < g_maxclients.integer ; i++ ) {
+	for ( i = 0 ; !TEAM_GAME( g_gametype.integer ) && i < g_maxclients.integer ; i++ ) {
 		if ( g_clients[i].connected == 2 && g_clients[i].ps.persistant[PERS_SCORE] > best ) {
 			best = g_clients[i].ps.persistant[PERS_SCORE];
 		}
@@ -508,6 +561,8 @@ static void G_RunFrame( int levelTime ) {
 	}
 
 	G_StreakFrame();
+	G_SndFrame();
+	G_SendStats();
 
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		if ( g_entities[i].inuse && g_clients[i].connected == 2 ) {

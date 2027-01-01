@@ -5,6 +5,7 @@
 #define BUTTON_GRENADE	128
 #define BUTTON_SPRINT	256
 #define BUTTON_MELEE	512
+#define BUTTON_USE		4096	// +button12: plant and defuse
 
 #define FLAG_NADE_HELD	1
 #define FLAG_WINDED		4
@@ -13,6 +14,13 @@
 #define GT_GUNGAME		GT_TOURNAMENT
 #define NUM_GG_LEVELS	8
 #define PERS_GG_KILLS	PERS_IMPRESSIVE_COUNT	// kills towards the next level
+
+// Search and Destroy takes the unused capture the flag slot
+#define GT_SND			GT_CTF
+#define TEAM_GAME( g )	( ( g ) == GT_TEAM || ( g ) == GT_SND )
+#define CS_SND			28		// round state, see g_snd.c
+#define CS_SND_SITES	29		// where A and B are
+enum { SND_WAIT, SND_PLAY, SND_PLANTED, SND_OVER };
 
 #define BASE_SPEED		240
 #define BASE_HEALTH		100

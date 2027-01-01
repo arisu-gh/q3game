@@ -89,6 +89,9 @@ typedef struct {
 	char		xpReason[32];
 	int			rankTime;				// last promotion
 	int			levelTime, lastLevel;	// Gun Game level up
+	int			progStart, progMsec;	// planting or defusing
+	int			chase, chaseButtons;	// teammate being watched in Search and Destroy
+	int			nextBeep;
 	int			kcState, kcFinal, kcVictim, kcKiller, kcMod, kcDeath, kcStart, kcFrom, kcMuzzle, kcShot, kcAtt, kcWeapon;
 	float		kcAds;
 	char		killText[64];
@@ -124,7 +127,7 @@ typedef struct {
 typedef struct {
 	gameState_t		gameState;
 	glconfig_t		glconfig;
-	int				ggKills;
+	int				ggKills, sndRounds;
 	int				gametype, fraglimit, timelimit, maxclients;
 	int				levelStartTime;
 	int				scores1, scores2;
@@ -135,7 +138,7 @@ typedef struct {
 typedef struct {
 	qhandle_t	vweap[WP_NUM_WEAPONS], wweap[WP_NUM_WEAPONS];
 	qhandle_t	head, torsoCloth, torsoGear, pelvis, uleg, lleg, boot, uarm, farm, band;
-	qhandle_t	nade;
+	qhandle_t	nade, bomb;
 	qhandle_t	skinRed, skinBlue, skinFfa[2];
 	qhandle_t	att[WP_NUM_WEAPONS][NUM_ATTACHMENTS];	// [0] is the iron sights
 	qhandle_t	skin[WP_NUM_WEAPONS][NUM_CAMOS][2];		// third person, first person
@@ -144,7 +147,7 @@ typedef struct {
 	qhandle_t	bandRed, bandBlue;
 	qhandle_t	tracer, spark, smoke, flash, blood, fire, hole, scorch, shadow, dot, vignette, scope, arrow, hitmark;
 	sfxHandle_t	fire_s[WP_NUM_WEAPONS];
-	sfxHandle_t	reload, empty, raise, step[4], jump, land, pain, death, hit, kill, explode, bounce, throw_s, melee, impact, spawn;
+	sfxHandle_t	reload, empty, raise, step[4], jump, land, pain, death, hit, kill, explode, bounce, throw_s, melee, impact, spawn, beep;
 } media_t;
 
 extern cg_t			cg;
@@ -184,4 +187,5 @@ const char	*CG_ModName( int mod );
 
 #ifndef Vector4Set
 #define Vector4Set(v,a,b,c,d)	((v)[0]=(a),(v)[1]=(b),(v)[2]=(c),(v)[3]=(d))
+void CG_CountTime( void );
 #endif

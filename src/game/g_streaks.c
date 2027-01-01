@@ -69,6 +69,7 @@ void G_StreakKill( gentity_t *attacker ) {
 		return;
 	}
 	cl->streak++;
+	G_Stat( attacker, ST_BESTSTREAK, cl->streak );
 	earned = -1;
 	for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
 		if ( cl->streak % STREAK_CYCLE == bg_streakKills[i] % STREAK_CYCLE && cl->held[i] < MAX_HELD ) {
@@ -440,6 +441,7 @@ void G_UseStreak( gentity_t *ent, int streak ) {
 		break;
 	}
 	cl->held[streak]--;
+	G_Stat( ent, ST_AIRSTRIKE + streak, 1 );
 	G_SendStreaks( ent, -1 );
 }
 

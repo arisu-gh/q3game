@@ -384,6 +384,21 @@ void CL_JoystickEvent( int axis, int value, int time ) {
 	cl.joystickAxis[axis] = value;
 }
 
+// HARDLINE: on a pad, sprint and crouch are taps, the way console shooters do them
+static qboolean	padSprint, padCrouch;
+
+static void IN_PadSprintDown( void ) { padSprint = qtrue; padCrouch = qfalse; }
+static void IN_PadCrouchDown( void ) { padCrouch = !padCrouch; padSprint = qfalse; }
+static void IN_PadJumpDown( void ) { padCrouch = qfalse; }
+static void IN_PadUp( void ) { }
+
+// stick deflection to -1..1, gentle near the middle for fine aim
+static float CL_PadCurve( int axis ) {
+	float	f = axis / 32767.0f;
+
+	return f * ( 0.35f + 0.65f * fabs( f ) );
+}
+
 /*
 =================
 CL_JoystickMove
@@ -392,10 +407,11 @@ CL_JoystickMove
 void CL_JoystickMove( usercmd_t *cmd ) {
 	float	anglespeed;
 
-	float yaw     = j_yaw->value     * cl.joystickAxis[j_yaw_axis->integer];
+	float speed   = Cvar_VariableValue( "joy_sensitivity" ) * cl.cgameSensitivity;
+	float yaw     = ( j_yaw->value < 0 ? -230.0f : 230.0f ) * speed * CL_PadCurve( cl.joystickAxis[j_yaw_axis->integer] );
 	float right   = j_side->value    * cl.joystickAxis[j_side_axis->integer];
 	float forward = j_forward->value * cl.joystickAxis[j_forward_axis->integer];
-	float pitch   = j_pitch->value   * cl.joystickAxis[j_pitch_axis->integer];
+	float pitch   = ( j_pitch->value < 0 ? -150.0f : 150.0f ) * ( Cvar_VariableValue( "joy_invert" ) ? -speed : speed ) * CL_PadCurve( cl.joystickAxis[j_pitch_axis->integer] );
 	float up      = j_up->value      * cl.joystickAxis[j_up_axis->integer];
 
 	if ( !(in_speed.active ^ cl_run->integer) ) {
@@ -425,6 +441,17 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 	}
 
 	cmd->upmove = ClampChar( cmd->upmove + (int)up );
+
+	if ( padSprint ) {
+		if ( cmd->forwardmove > 70 ) {
+			cmd->buttons |= 1 << 8;		// the game's sprint button
+		} else {
+			padSprint = qfalse;
+		}
+	}
+	if ( padCrouch ) {
+		cmd->upmove = -127;
+	}
 }
 
 /*
@@ -978,6 +1005,14 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-button7", IN_Button7Up);
 	Cmd_AddCommand ("+button8", IN_Button8Down);
 	Cmd_AddCommand ("-button8", IN_Button8Up);
+	Cmd_AddCommand ("+padsprint", IN_PadSprintDown);
+	Cmd_AddCommand ("-padsprint", IN_PadUp);
+	Cmd_AddCommand ("+padcrouch", IN_PadCrouchDown);
+	Cmd_AddCommand ("-padcrouch", IN_PadUp);
+	Cmd_AddCommand ("+padjump", IN_PadJumpDown);
+	Cmd_AddCommand ("-padjump", IN_PadUp);
+	Cvar_Get ("joy_sensitivity", "1", CVAR_ARCHIVE);
+	Cvar_Get ("joy_invert", "0", CVAR_ARCHIVE);
 	Cmd_AddCommand ("+button9", IN_Button9Down);
 	Cmd_AddCommand ("-button9", IN_Button9Up);
 	Cmd_AddCommand ("+button10", IN_Button10Down);

@@ -1,7 +1,8 @@
 # HARDLINE
 
 A modern military arena shooter built on [ioquake3](https://ioquake3.org), the GPL
-Quake III engine. Loadouts, aiming down sights, Team Deathmatch, Free For All, Gun Game and bots.
+Quake III engine. Loadouts, aiming down sights, Team Deathmatch, Free For All, Gun Game,
+Search and Destroy, four maps and bots. Keyboard and mouse or controller.
 
 Everything is in this repository: engine, game code and game data.
 **No Quake III Arena files are needed.**
@@ -44,8 +45,50 @@ The game lands in `build/Release/`. Run `play-hardline` from there.
 | G | Grenade |
 | V or F | Melee |
 | 1 2 3, Q, wheel | Switch weapon |
+| E (hold) | Plant or defuse the bomb |
 | L | Loadouts |
 | Tab | Scores |
+
+### Controller
+
+Plug one in and play. The left stick moves the cursor in menus, A selects and B
+goes back. **Controls > Controller** picks the layout, look speed and inversion.
+
+| Button | Regular | Tactical |
+|---|---|---|
+| Left / right stick | Move / look | Move / look |
+| RT / LT | Fire / aim | Fire / aim |
+| RB / LB | Grenade / launcher | Grenade / launcher |
+| A | Jump | Jump |
+| B | Crouch (tap) | Knife |
+| X | Reload, plant, defuse | Reload, plant, defuse |
+| Y | Switch weapon or cannon | Switch weapon or cannon |
+| Left stick click | Sprint (tap) | Sprint (tap) |
+| Right stick click | Knife | Crouch (tap) |
+| D-pad | Killstreaks | Killstreaks |
+| Back / Start | Scores / menu | Scores / menu |
+
+## Search and Destroy
+
+One life a round. Attackers carry a bomb to site A or B and hold the use key to
+plant it; defenders stop them or defuse it. Sides swap every three rounds, and
+you watch a teammate once you are out. Set the number of rounds to win (6 by
+default) when you start the game.
+
+## Maps
+
+| Map | Size | |
+|---|---|---|
+| Depot | Small | Shipping containers around a loading platform |
+| Outpost | Small | Walled compound with rooftops |
+| Township | Large | A suburban street with houses and back yards |
+| Railyard | Large | Freight trains, warehouses and a footbridge |
+
+## Stats
+
+**Barracks > Stats** keeps your time played, matches, wins, kills, deaths,
+headshots, knife kills, best killstreak, streaks used and bombs planted and
+defused. Counting starts with this version.
 
 ## Ranks, prestige and kill cam
 

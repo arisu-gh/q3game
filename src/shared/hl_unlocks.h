@@ -30,6 +30,10 @@ enum { GUN_105, GUN_40, GUN_25, NUM_SHIP_GUNS };
 // what an ET_GENERAL entity with a modelindex is
 enum { PROP_NONE, PROP_JET, PROP_HELI, PROP_BOMB };
 
+// career stats: the server says what happened ("st" command), the player's own game keeps the totals
+enum { ST_TIME, ST_MATCHES, ST_WINS, ST_KILLS, ST_DEATHS, ST_HEADSHOTS, ST_KNIFE, ST_BESTSTREAK,
+	ST_AIRSTRIKE, ST_HELI, ST_GUNSHIP, ST_MOAB, ST_PLANTS, ST_DEFUSES, NUM_STATS };
+
 extern const char	*bg_attNames[NUM_ATTACHMENTS];
 extern const char	*bg_attDesc[NUM_ATTACHMENTS];
 extern const char	*bg_camoNames[NUM_CAMOS];

@@ -1,7 +1,7 @@
 #include "g_local.h"
 
 qboolean G_OnSameTeam( gentity_t *a, gentity_t *b ) {
-	if ( g_gametype.integer != GT_TEAM || !a->client || !b->client ) {
+	if ( !TEAM_GAME( g_gametype.integer ) || !a->client || !b->client ) {
 		return qfalse;
 	}
 	return a->client->team == b->client->team;
@@ -50,6 +50,12 @@ static void KillXP( gentity_t *self, gentity_t *attacker, int mod ) {
 		reason = "Headshot";
 	}
 	G_GiveXP( attacker, amount, reason );
+	G_Stat( attacker, ST_KILLS, 1 );
+	if ( mod == MOD_GAUNTLET ) {
+		G_Stat( attacker, ST_KNIFE, 1 );
+	} else if ( self->client->headshot && mod != MOD_CHAINGUN ) {
+		G_Stat( attacker, ST_HEADSHOTS, 1 );
+	}
 
 	if ( !attacker->client->isBot && ModWeapon( mod ) != WP_NONE ) {
 		trap_SendServerCommand( attacker - g_entities, va( "wk %i %i", ModWeapon( mod ),
@@ -135,7 +141,16 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	} else if ( G_OnSameTeam( self, attacker ) ) {
 		points = -1;
 	}
-	if ( !level.intermission && g_gametype.integer == GT_GUNGAME ) {
+	if ( !level.intermission && g_gametype.integer == GT_SND ) {
+		// team scores count rounds, so kills only go on the player
+		if ( G_SndLive() ) {
+			attacker->client->ps.persistant[PERS_SCORE] += points;
+			if ( points > 0 ) {
+				G_NoteKill( self, attacker, mod, qfalse );
+			}
+		}
+		self->client->deaths++;
+	} else if ( !level.intermission && g_gametype.integer == GT_GUNGAME ) {
 		GunGameKill( self, attacker, mod );
 		if ( attacker != self ) {
 			G_NoteKill( self, attacker, mod, attacker->client->ps.persistant[PERS_SCORE] >= NUM_GG_LEVELS );
@@ -157,6 +172,9 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 		self->client->deaths++;
 	}
 	self->client->streak = 0;
+	if ( !level.intermission ) {
+		G_Stat( self, ST_DEATHS, 1 );
+	}
 	// streak kills count towards the streak too
 	if ( !level.intermission && attacker != self && !G_OnSameTeam( self, attacker ) ) {
 		G_StreakKill( attacker );
@@ -185,7 +203,8 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	VectorCopy( self->r.maxs, body->r.maxs );
 	body->r.contents = 0;
 	body->think = G_FreeEntity;
-	body->nextthink = level.time + 6000;
+	// with one life a round the bodies stay until the next one
+	body->nextthink = level.time + ( g_gametype.integer == GT_SND ? 180000 : 6000 );
 	trap_LinkEntity( body );
 
 	self->takedamage = qfalse;
@@ -197,6 +216,9 @@ static void G_Die( gentity_t *self, gentity_t *attacker, int mod ) {
 	self->client->ps.stats[STAT_DEAD_YAW] = self->client->ps.viewangles[YAW];
 	self->client->respawnTime = level.time + 1500;
 	self->client->damageTaken = 0;
+	if ( g_gametype.integer == GT_SND ) {
+		self->r.svFlags |= SVF_NOCLIENT;		// the body above is enough
+	}
 	trap_LinkEntity( self );
 
 	G_CalculateRanks();

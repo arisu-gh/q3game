@@ -518,7 +518,7 @@ static void IN_InitJoystick( void )
 	if( in_joystickNo->integer < 0 || in_joystickNo->integer >= total )
 		Cvar_Set( "in_joystickNo", "0" );
 
-	in_joystickUseAnalog = Cvar_Get( "in_joystickUseAnalog", "0", CVAR_ARCHIVE );
+	in_joystickUseAnalog = Cvar_Get( "in_joystickUseAnalog", "1", CVAR_ARCHIVE );
 
 	stick = SDL_JoystickOpen( in_joystickNo->integer );
 
@@ -682,6 +682,39 @@ static keyNum_t IN_KeyFor( SDL_GameControllerButton sdlButton )
 	return 0;
 }
 
+// HARDLINE: in the menus the left stick and d-pad move the cursor, A clicks and B goes back
+static void IN_GamepadCursor( void )
+{
+	static int last;
+	static float restX, restY;
+	float x, y, step;
+	int msec, dx, dy;
+
+	msec = in_eventTime - last;
+	last = in_eventTime;
+	if( msec <= 0 || msec > 100 )
+		msec = 16;
+	x = SDL_GameControllerGetAxis( gamepad, SDL_CONTROLLER_AXIS_LEFTX ) / 32767.0f;
+	y = SDL_GameControllerGetAxis( gamepad, SDL_CONTROLLER_AXIS_LEFTY ) / 32767.0f;
+	if( fabs( x ) < in_joystickThreshold->value )
+		x = 0;
+	if( fabs( y ) < in_joystickThreshold->value )
+		y = 0;
+	x = x * fabs( x ) + 0.45f * ( SDL_GameControllerGetButton( gamepad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT )
+		- SDL_GameControllerGetButton( gamepad, SDL_CONTROLLER_BUTTON_DPAD_LEFT ) );
+	y = y * fabs( y ) + 0.45f * ( SDL_GameControllerGetButton( gamepad, SDL_CONTROLLER_BUTTON_DPAD_DOWN )
+		- SDL_GameControllerGetButton( gamepad, SDL_CONTROLLER_BUTTON_DPAD_UP ) );
+	step = cls.glconfig.vidHeight * msec / 1100.0f;
+	restX += x * step;
+	restY += y * step;
+	dx = (int)restX;
+	dy = (int)restY;
+	restX -= dx;
+	restY -= dy;
+	if( dx || dy )
+		Com_QueueEvent( in_eventTime, SE_MOUSE, dx, dy, 0, NULL );
+}
+
 /*
 ===============
 IN_GamepadMove
@@ -692,8 +725,14 @@ static void IN_GamepadMove( void )
 	int i;
 	int translatedAxes[MAX_JOYSTICK_AXIS];
 	qboolean translatedAxesSet[MAX_JOYSTICK_AXIS];
+	static keyNum_t sent[SDL_CONTROLLER_BUTTON_MAX];
+	qboolean menu;
 
 	SDL_GameControllerUpdate();
+
+	menu = ( Key_GetCatcher() & KEYCATCH_UI ) != 0;
+	if( menu )
+		IN_GamepadCursor();
 
 	// check buttons
 	for (i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++)
@@ -702,7 +741,23 @@ static void IN_GamepadMove( void )
 		qboolean pressed = SDL_GameControllerGetButton(gamepad, sdlButton);
 		if (pressed != stick_state.buttons[i])
 		{
-			Com_QueueEvent(in_eventTime, SE_KEY, IN_KeyFor(sdlButton), pressed, 0, NULL);
+			// a release goes to whatever the press went to, even if a menu opened in between
+			if( pressed )
+			{
+				keyNum_t key = IN_KeyFor( sdlButton );
+
+				if( sdlButton == SDL_CONTROLLER_BUTTON_START )
+					key = K_ESCAPE;
+				else if( menu && sdlButton == SDL_CONTROLLER_BUTTON_B )
+					key = K_ESCAPE;
+				else if( menu && sdlButton == SDL_CONTROLLER_BUTTON_A )
+					key = K_MOUSE1;
+				else if( menu && sdlButton >= SDL_CONTROLLER_BUTTON_DPAD_UP && sdlButton <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT )
+					key = 0;
+				sent[ i ] = key;
+			}
+			if( sent[ i ] )
+				Com_QueueEvent(in_eventTime, SE_KEY, sent[ i ], pressed, 0, NULL);
 			stick_state.buttons[i] = pressed;
 		}
 	}
@@ -723,6 +778,9 @@ static void IN_GamepadMove( void )
 	{
 		int axis = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX + i);
 		int oldAxis = stick_state.oldaaxes[i];
+
+		if( menu && i < SDL_CONTROLLER_AXIS_TRIGGERLEFT )
+			axis = 0;		// the sticks must not walk you about behind a menu
 
 		// Smoothly ramp from dead zone to maximum value
 		float f = ((float)abs(axis) / 32767.0f - in_joystickThreshold->value) / (1.0f - in_joystickThreshold->value);
@@ -1304,7 +1362,7 @@ void IN_Init( void *windowData )
 	in_mouse = Cvar_Get( "in_mouse", "1", CVAR_ARCHIVE );
 	in_nograb = Cvar_Get( "in_nograb", "0", CVAR_ARCHIVE );
 
-	in_joystick = Cvar_Get( "in_joystick", "0", CVAR_ARCHIVE|CVAR_LATCH );
+	in_joystick = Cvar_Get( "in_joystick", "1", CVAR_ARCHIVE|CVAR_LATCH );
 	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
 
 #if defined(PROTOCOL_HANDLER) && defined(__APPLE__)

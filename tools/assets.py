@@ -266,6 +266,36 @@ def textures():
     img = mix(img, (70, 70, 72), wear)
     material('textures/hl/paint', img, h, 0.08, 0.3, 1.0)
 
+    # clapboard siding for the houses
+    for name, col in (('white', (196, 192, 178)), ('blue', (100, 126, 148)), ('yellow', (190, 164, 104))):
+        lap = (y % 42) / 42.0
+        h = lap * 5 + fbm(S, 40, 3)
+        img = tint(S, col) * (1 + fine()[..., None] * 0.12) * (0.86 + 0.18 * lap)[..., None]
+        img[(y % 42) < 3] *= 0.6
+        material('textures/hl/siding_' + name, grime(img, amount=0.25), h, 0.05, 0.2, 0.8)
+
+    img = solid(S, (84, 58, 52), 12, 8, 14); h = ((y % 48) / 48.0) * 5 + fbm(S, 32, 3)
+    img[((y % 48) < 4) | (((x + (y // 48) * 32) % 64) < 3)] *= 0.55
+    material('textures/hl/shingle', grime(img, amount=0.35), h, 0.05, 0.2, 1.0)
+
+    img = tint(S, (44, 60, 74)) * (1 + (fbm(S, 3, 4) - 0.5)[..., None] * 0.8)
+    material('textures/hl/glass', img, np.zeros((S, S)), 0.12, 0.6, 0.1)
+
+    for name, col in (('red', (150, 34, 30)), ('blue', (36, 70, 140)), ('white', (188, 190, 192))):
+        img = tint(S, col) * (1 + fine()[..., None] * 0.06)
+        material('textures/hl/car_' + name, grime(img, amount=0.2), np.zeros((S, S)), 0.4, 0.7, 0.2)
+
+    img = solid(S, (84, 100, 52), 18, 6, 24); h = fbm(S, 48, 4) * 3
+    speckle(img, h, 2500, (1, 3), [(106, 122, 62), (70, 86, 42), (122, 116, 72)], 1.0)
+    material('textures/hl/grass', grime(img, (96, 80, 52), 0.7, 3), h, 0.02, 0.1, 1.0)
+
+    img = solid(S, (204, 200, 188), 5, 6, 6); h = fbm(S, 32, 3)
+    img[(x % 64) < 3] *= 0.8
+    material('textures/hl/whitewood', grime(img, amount=0.15), h, 0.05, 0.2, 0.6)
+
+    img = solid(S, (20, 20, 22), 4, 4, 6)
+    material('textures/hl/black', img, np.zeros((S, S)), 0.05, 0.2, 0.2)
+
     # ---- uniforms, 256px with cloth weave
     T = 256
     ty, tx = np.mgrid[0:T, 0:T].astype(float)
@@ -1039,6 +1069,15 @@ def aircraft():
         m.poly('black', p); m.poly('black', p[::-1])
     m.cyl('black', (0, 0, -1), (0, 0, 2), 3.5)
     m.write('models/rotor.md3')
+    m = Model()     # the Search and Destroy bomb: a case with a keypad, resting on z=0
+    m.box('black', -9, 9, -6, 6, 0, 5, 0.6)
+    m.box('fde', -8, -1, -5, 5, 5, 6.2, 0.4)
+    m.box('lens', 1, 8, 0.5, 4.5, 5, 5.6, 0.2)
+    for ix in range(3):
+        for iy in range(2):
+            m.box('gunmetal', 1.5 + ix * 2.3, 3 + ix * 2.3, -4.5 + iy * 2.2, -3 + iy * 2.2, 5, 6, 0.2)
+    m.cyl('steel', (-6.5, 0, 7), (-2.5, 0, 7), 1.1)
+    m.write('models/bomb.md3')
 
 ORDER = ['none', 'knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum', 'grenade']
 
@@ -1297,6 +1336,7 @@ def sounds():
     n = secs(0.5)
     wav('spawn', swoosh(0.5, 200, 1600, 0.2) + ring(n, 0.22, (640, 960), 0.09, 0.25), 0.35)
     wav('click', ring(secs(0.07), 0.001, (1300, 2100), 0.008, 0.5), 0.4)
+    wav('beep', ring(secs(0.12), 0.002, (1760, 3520), 0.05, 0.1), 0.6)
     n = secs(2.2)
     boom = band(noise1(n), 30, 700) * env(n, 0.003, 0.32) * 5
     boom += band(noise1(n), 800, 9000) * env(n, 0.0005, 0.045) * 2.5

@@ -53,7 +53,7 @@ char *ClientConnect( int clientNum, qboolean firstTime, qboolean isBot ) {
 		cl->xp = rand() % ( BG_XPForRank( NUM_RANKS - 1 ) / 2 );
 		cl->prestige = rand() % 5 ? 0 : 1 + rand() % 4;
 	}
-	cl->team = g_gametype.integer == GT_TEAM ? PickTeam( clientNum ) : TEAM_FREE;
+	cl->team = TEAM_GAME( g_gametype.integer ) ? PickTeam( clientNum ) : TEAM_FREE;
 	ClientUserinfoChanged( clientNum );
 	if ( firstTime ) {
 		trap_SendServerCommand( -1, va( "print \"%s^7 joined\n\"", cl->name ) );
@@ -101,6 +101,34 @@ void ClientDisconnect( int clientNum ) {
 		}
 	}
 	G_CalculateRanks();
+}
+
+// a free spot at this team's end
+static void SideSpawn( gentity_t *ent, vec3_t origin, vec3_t angles ) {
+	int			side, i, j, k, n;
+	gentity_t	*o;
+
+	side = G_SndSide( ent->client->team );
+	n = level.numSideSpawns[side];
+	if ( !n ) {
+		return;
+	}
+	k = rand() % n;
+	for ( i = 0 ; i < n ; i++ ) {
+		for ( j = 0 ; j < g_maxclients.integer ; j++ ) {
+			o = &g_entities[j];
+			if ( o != ent && o->inuse && o->health > 0 && Distance( o->r.currentOrigin, level.sideOrigin[side][( k + i ) % n] ) < 64 ) {
+				break;
+			}
+		}
+		if ( j == g_maxclients.integer ) {
+			break;
+		}
+	}
+	k = ( k + i ) % n;
+	VectorCopy( level.sideOrigin[side][k], origin );
+	origin[2] += 9;
+	angles[YAW] = level.sideAngle[side][k];
 }
 
 // pick the spawn point furthest from anyone who would shoot you, with some randomness
@@ -253,6 +281,7 @@ void ClientSpawn( gentity_t *ent ) {
 
 	cl = ent->client;
 	spawn = SelectSpawn( ent );
+	ent->r.svFlags &= ~SVF_NOCLIENT;
 
 	// wipe the player state but keep scores
 	for ( i = 0 ; i < MAX_PERSISTANT ; i++ ) {
@@ -290,6 +319,10 @@ void ClientSpawn( gentity_t *ent ) {
 	origin[2] += 9;
 	VectorClear( angles );
 	angles[YAW] = level.spawnAngle[spawn];
+	// each side has its own end of the map in Search and Destroy
+	if ( g_gametype.integer == GT_SND && cl->team != TEAM_SPECTATOR ) {
+		SideSpawn( ent, origin, angles );
+	}
 
 	trap_UnlinkEntity( ent );
 
@@ -324,6 +357,16 @@ void ClientSpawn( gentity_t *ent ) {
 	cl->bot.yaw = angles[YAW];
 	cl->bot.pitch = 0;
 	trap_LinkEntity( ent );
+
+	if ( G_SndMustWait() ) {
+		ent->health = cl->ps.stats[STAT_HEALTH] = 0;
+		ent->takedamage = qfalse;
+		ent->r.contents = 0;
+		ent->r.svFlags |= SVF_NOCLIENT;
+		cl->ps.weapon = WP_NONE;
+		cl->ps.pm_type = PM_DEAD;
+		cl->lastKiller = -1;
+	}
 
 	if ( level.intermission ) {
 		cl->ps.pm_type = PM_INTERMISSION;
@@ -400,7 +443,7 @@ void ClientThink_real( gentity_t *ent ) {
 		// respawn on a fresh click, or automatically after a few seconds. Someone
 		// who was killed by another player gets long enough to watch the kill cam
 		// no respawn while still on the AC-130's guns
-		if ( !cl->gunshipEnd && ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) && !( cl->oldButtons & BUTTON_ATTACK ) )
+		if ( !cl->gunshipEnd && g_gametype.integer != GT_SND && ( ( level.time > cl->respawnTime && ( ucmd->buttons & BUTTON_ATTACK ) && !( cl->oldButtons & BUTTON_ATTACK ) )
 			|| level.time > cl->respawnTime + ( !cl->isBot && cl->lastKiller >= 0 ? 4500 : 3000 ) ) ) {
 			ClientSpawn( ent );
 			return;
@@ -530,7 +573,7 @@ void ClientCommand( int clientNum ) {
 	trap_Argv( 0, cmd, sizeof( cmd ) );
 
 	if ( !Q_stricmp( cmd, "say" ) || !Q_stricmp( cmd, "say_team" ) ) {
-		teamOnly = !Q_stricmp( cmd, "say_team" ) && g_gametype.integer == GT_TEAM;
+		teamOnly = !Q_stricmp( cmd, "say_team" ) && TEAM_GAME( g_gametype.integer );
 		text = ConcatArgs( 1 );
 		for ( i = 0 ; text[i] ; i++ ) {
 			if ( text[i] == '"' ) {
@@ -573,7 +616,7 @@ void ClientCommand( int clientNum ) {
 		trap_Argv( 1, arg, sizeof( arg ) );
 		if ( arg[0] == 's' ) {
 			SetTeam( ent, TEAM_SPECTATOR );
-		} else if ( g_gametype.integer != GT_TEAM ) {
+		} else if ( !TEAM_GAME( g_gametype.integer ) ) {
 			SetTeam( ent, TEAM_FREE );
 		} else if ( arg[0] == 'r' ) {
 			SetTeam( ent, TEAM_RED );

@@ -752,6 +752,13 @@ static void AddEntities( void ) {
 				continue;
 			}
 			CG_AddSoldier( cent );
+		} else if ( cent->currentState.eType == ET_GENERAL && cent->currentState.modelindex == PROP_BOMB ) {
+			memset( &re, 0, sizeof( re ) );
+			re.hModel = media.bomb;
+			VectorCopy( cent->lerpOrigin, re.origin );
+			AxisClear( re.axis );
+			re.renderfx = RF_MINLIGHT;
+			trap_R_AddRefEntityToScene( &re );
 		} else if ( cent->currentState.eType == ET_GENERAL && cent->currentState.modelindex ) {
 			memset( &re, 0, sizeof( re ) );
 			re.hModel = cent->currentState.modelindex == PROP_JET ? media.jet : media.heli;
@@ -788,6 +795,54 @@ static void AddEntities( void ) {
 }
 
 // ---------------- camera and viewmodel ----------------
+
+// Search and Destroy: once you are out, follow a teammate. Click for the next one.
+static void ChaseView( vec3_t origin, vec3_t angles ) {
+	usercmd_t	cmd;
+	centity_t	*cent, *found, *next;
+	vec3_t		forward, to, mins, maxs;
+	trace_t		tr;
+	int			i, num, click;
+
+	trap_GetUserCmd( trap_GetCurrentCmdNumber(), &cmd );
+	click = ( cmd.buttons & BUTTON_ATTACK ) && !( cg.chaseButtons & BUTTON_ATTACK );
+	cg.chaseButtons = cmd.buttons;
+
+	found = next = NULL;
+	for ( i = 0 ; i < cg.snap->numEntities ; i++ ) {
+		cent = &cg_entities[cg.snap->entities[i].number];
+		num = cent->currentState.clientNum;
+		if ( cent->currentState.eType != ET_PLAYER || ( cent->currentState.eFlags & EF_DEAD )
+			|| num == cg.snap->ps.clientNum || CG_Team( num ) != cg.snap->ps.persistant[PERS_TEAM] ) {
+			continue;
+		}
+		if ( !next || ( num > cg.chase && ( next->currentState.clientNum <= cg.chase || num < next->currentState.clientNum ) ) ) {
+			next = cent;
+		}
+		if ( num == cg.chase ) {
+			found = cent;
+		}
+	}
+	if ( !found || click ) {
+		found = next;
+	}
+	if ( !found ) {
+		cg.chase = -1;
+		return;
+	}
+	cg.chase = found->currentState.clientNum;
+	VectorCopy( found->lerpAngles, angles );
+	angles[ROLL] = 0;
+	AngleVectors( angles, forward, NULL, NULL );
+	VectorCopy( found->lerpOrigin, origin );
+	origin[2] += 34;
+	VectorMA( origin, -80, forward, to );
+	to[2] += 12;
+	VectorSet( mins, -5, -5, -5 );
+	VectorSet( maxs, 5, 5, 5 );
+	trap_CM_BoxTrace( &tr, origin, to, mins, maxs, 0, CONTENTS_SOLID );
+	VectorCopy( tr.endpos, origin );
+}
 
 static void CalcView( void ) {
 	playerState_t	*ps;
@@ -877,6 +932,12 @@ static void CalcView( void ) {
 		// the eye is already 8 above the floor: any lower and the tilted view
 		// cuts through it, leaving a hole full of old frames
 		origin[2] += 2 * f;
+	}
+	if ( cgs.gametype == GT_SND && ps->stats[STAT_HEALTH] <= 0 && ps->persistant[PERS_TEAM] != TEAM_SPECTATOR
+		&& cg.time - cg.deathTime > 1500 ) {
+		ChaseView( origin, angles );
+	} else {
+		cg.chase = -1;
 	}
 	VectorCopy( angles, cg.viewangles );
 	VectorCopy( origin, cg.refdef.vieworg );

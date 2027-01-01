@@ -81,7 +81,7 @@ int CG_Team( int clientNum ) {
 }
 
 qboolean CG_IsFriend( int clientNum ) {
-	return cgs.gametype == GT_TEAM && cg.snap && CG_Team( clientNum ) == cg.snap->ps.persistant[PERS_TEAM];
+	return TEAM_GAME( cgs.gametype ) && cg.snap && CG_Team( clientNum ) == cg.snap->ps.persistant[PERS_TEAM];
 }
 
 static void CG_NewClientInfo( int num ) {
@@ -109,6 +109,7 @@ static void CG_ParseServerinfo( void ) {
 	cgs.fraglimit = atoi( Info_ValueForKey( info, "fraglimit" ) );
 	cgs.timelimit = atoi( Info_ValueForKey( info, "timelimit" ) );
 	cgs.ggKills = atoi( Info_ValueForKey( info, "hl_ggKills" ) );
+	cgs.sndRounds = atoi( Info_ValueForKey( info, "hl_sndRounds" ) );
 	cgs.maxclients = atoi( Info_ValueForKey( info, "sv_maxclients" ) );
 	Q_strncpyz( cgs.mapname, Info_ValueForKey( info, "mapname" ), sizeof( cgs.mapname ) );
 }
@@ -173,6 +174,7 @@ static void CG_RegisterMedia( void ) {
 	media.farm = trap_R_RegisterModel( "models/p_farm.md3" );
 	media.band = trap_R_RegisterModel( "models/p_band.md3" );
 	media.nade = trap_R_RegisterModel( "models/w_grenade.md3" );
+	media.bomb = trap_R_RegisterModel( "models/bomb.md3" );
 
 	media.skinRed = trap_R_RegisterShader( "uniform_red" );
 	media.skinBlue = trap_R_RegisterShader( "uniform_blue" );
@@ -214,6 +216,7 @@ static void CG_RegisterMedia( void ) {
 	media.melee = trap_S_RegisterSound( "sound/melee.wav", qfalse );
 	media.impact = trap_S_RegisterSound( "sound/impact.wav", qfalse );
 	media.spawn = trap_S_RegisterSound( "sound/spawn.wav", qfalse );
+	media.beep = trap_S_RegisterSound( "sound/beep.wav", qfalse );
 }
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
@@ -236,6 +239,11 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	// your career lives in your config
 	trap_Cvar_Register( &cg_xp, "hl_xp", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &cg_prestige, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
+	{
+		vmCvar_t	v;
+
+		trap_Cvar_Register( &v, "hl_stats", "0", CVAR_ARCHIVE );
+	}
 	trap_Cvar_Register( &cg_draw2D, "cg_draw2D", "1", 0 );
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {		// kills and headshots per gun
 		trap_Cvar_Register( &cg_progress[i - FIRST_GUN], va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
@@ -336,12 +344,6 @@ void CG_AddFeed( feed_t *list, const char *text ) {
 	Q_strncpyz( list[MAX_FEED - 1].text, text, sizeof( list[0].text ) );
 }
 
-static const char *CG_Arg( int n ) {
-	static char	buf[1024];
-
-	trap_Argv( n, buf, sizeof( buf ) );
-	return buf;
-}
 
 static void AwardXP( int amount, const char *reason ) {
 	int		xp, rank, max;
@@ -367,6 +369,75 @@ static void AwardXP( int amount, const char *reason ) {
 	cg.xpAmount += amount;
 	cg.xpTime = cg.time;
 	Q_strncpyz( cg.xpReason, reason, sizeof( cg.xpReason ) );
+}
+
+static const char *CG_Arg( int n ) {
+	static char	buf[1024];
+
+	trap_Argv( n, buf, sizeof( buf ) );
+	return buf;
+}
+
+// ---- career stats, kept as one archived cvar ----
+
+static int	stats[NUM_STATS], statsMsec, statsSaved;
+static qboolean	statsLoaded;
+
+static void LoadStats( void ) {
+	char	buf[256], *p;
+	int		i;
+
+	trap_Cvar_VariableStringBuffer( "hl_stats", buf, sizeof( buf ) );
+	p = buf;
+	for ( i = 0 ; i < NUM_STATS ; i++ ) {
+		stats[i] = atoi( COM_Parse( &p ) );
+	}
+	statsLoaded = qtrue;
+}
+
+static void SaveStats( void ) {
+	char	buf[256];
+	int		i;
+
+	buf[0] = 0;
+	for ( i = 0 ; i < NUM_STATS ; i++ ) {
+		Q_strcat( buf, sizeof( buf ), va( "%i ", stats[i] ) );
+	}
+	trap_Cvar_Set( "hl_stats", buf );
+	statsSaved = cg.time;
+}
+
+static void AddStats( void ) {
+	int		i, n;
+
+	LoadStats();
+	for ( i = 0 ; i < NUM_STATS ; i++ ) {
+		n = atoi( CG_Arg( i + 1 ) );
+		if ( n < 0 || n > 100 ) {
+			continue;
+		}
+		if ( i == ST_BESTSTREAK ) {
+			stats[i] = n > stats[i] ? n : stats[i];
+		} else {
+			stats[i] += n;
+		}
+	}
+	SaveStats();
+}
+
+// time only counts while you are on a team and the match is running
+void CG_CountTime( void ) {
+	if ( !cg.snap || cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR
+		|| CG_ConfigString( CS_INTERMISSION )[0] || cg.frametime <= 0 || cg.frametime > 1000 ) {
+		return;
+	}
+	statsMsec += cg.frametime;
+	if ( statsMsec >= 5000 || ( !statsLoaded && statsMsec >= 1000 ) ) {
+		LoadStats();
+		stats[ST_TIME] += statsMsec / 1000;
+		statsMsec %= 1000;
+		SaveStats();
+	}
 }
 
 // a kill towards a gun's challenges
@@ -421,6 +492,8 @@ static void CG_ServerCommand( void ) {
 		if ( c > 0 && c <= 1000 ) {		// a server cannot hand out a career in one go
 			AwardXP( c, CG_Arg( 2 ) );
 		}
+	} else if ( !strcmp( cmd, "st" ) ) {
+		AddStats();
 	} else if ( !strcmp( cmd, "wk" ) ) {
 		n = atoi( CG_Arg( 1 ) );
 		WeaponKill( n, atoi( CG_Arg( 2 ) ) );
@@ -435,6 +508,9 @@ static void CG_ServerCommand( void ) {
 			trap_S_StartLocalSound( media.kill, CHAN_ANNOUNCER );
 		}
 		cg.streak = atoi( CG_Arg( 6 ) );
+	} else if ( !strcmp( cmd, "prog" ) ) {
+		cg.progMsec = atoi( CG_Arg( 1 ) );
+		cg.progStart = cg.time;
 	} else if ( !strcmp( cmd, "fk" ) ) {
 		CG_KillcamFinal( atoi( CG_Arg( 1 ) ), atoi( CG_Arg( 2 ) ), atoi( CG_Arg( 3 ) ), atoi( CG_Arg( 4 ) ) );
 	} else if ( !strcmp( cmd, "air" ) ) {
@@ -766,5 +842,6 @@ static void CG_Frame( int serverTime ) {
 
 	CG_DrawScene();
 	CG_KillcamRecord();
+	CG_CountTime();
 	CG_DrawHud();
 }

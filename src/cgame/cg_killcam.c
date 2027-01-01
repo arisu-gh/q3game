@@ -139,6 +139,16 @@ qboolean CG_KillcamActive( void ) {
 		numFrames = 0;
 		return qfalse;
 	}
+	if ( cgs.gametype == GT_SND && !cg.kcFinal && cg.kcState == KC_PLAYING && cg.time - cg.kcStart > 300 ) {
+		usercmd_t	cmd;
+
+		trap_GetUserCmd( trap_GetCurrentCmdNumber(), &cmd );
+		if ( cmd.buttons & BUTTON_ATTACK ) {
+			cg.kcState = KC_OFF;
+			numFrames = 0;
+			return qfalse;
+		}
+	}
 	if ( cg.kcState == KC_WAITING && cg.time - cg.kcDeath >= ( cg.kcFinal ? KC_AFTER : KC_DELAY ) && numFrames > 1 ) {
 		cg.kcState = KC_PLAYING;
 		cg.kcStart = cg.time;

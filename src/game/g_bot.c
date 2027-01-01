@@ -110,9 +110,11 @@ static qboolean Visible( vec3_t from, gentity_t *target, vec3_t spot ) {
 static int NearestNode( vec3_t pos ) {
 	int		i, best;
 	float	d, bestD;
-	vec3_t	delta, a, b;
+	vec3_t	delta, a, b, mins, maxs;
 	trace_t	tr;
 
+	VectorSet( mins, -15, -15, -4 );
+	VectorSet( maxs, 15, 15, 24 );
 	best = 0;
 	bestD = 1e9;
 	for ( i = 0 ; i < level.numNodes ; i++ ) {
@@ -124,7 +126,8 @@ static int NearestNode( vec3_t pos ) {
 		}
 		VectorCopy( pos, a );
 		VectorCopy( level.nodeOrigin[i], b );
-		trap_Trace( &tr, a, NULL, NULL, b, ENTITYNUM_NONE, MASK_PLAYERSOLID & ~CONTENTS_BODY );
+		// a body has to fit: a bare line would pick nodes seen through windows
+		trap_Trace( &tr, a, mins, maxs, b, ENTITYNUM_NONE, MASK_PLAYERSOLID & ~CONTENTS_BODY );
 		if ( tr.fraction < 1.0f && d > 64 * 64 ) {
 			continue;
 		}
@@ -263,7 +266,9 @@ void G_BotThink( gentity_t *ent ) {
 	vec3_t				eye, dir, angles, spot, move;
 	float				dist, wantYaw, wantPitch, turn, errScale, fwd, side, len;
 	int					skill, msec, reserve;
-	qboolean			fighting, visible;
+	qboolean			fighting, visible, obj, arrived;
+	vec3_t				objective;
+	int					objFlags, goalNode;
 
 	DiscardServerCommands( ent - g_entities );
 
@@ -299,6 +304,13 @@ void G_BotThink( gentity_t *ent ) {
 		}
 	}
 	fighting = enemy && visible;
+	objFlags = 0;
+	arrived = qfalse;
+	obj = G_SndBotGoal( ent, objective, &objFlags );
+	// shoot back first; otherwise the objective may matter more than a memory
+	if ( obj && ( fighting || ( enemy && !( objFlags & SNDBOT_URGENT ) ) ) ) {
+		obj = qfalse;
+	}
 
 	// ---- weapon choice ----
 	cmd->weapon = ps->stats[STAT_PRIMARY];
@@ -313,7 +325,31 @@ void G_BotThink( gentity_t *ent ) {
 
 	// ---- navigation ----
 	VectorClear( move );
-	if ( level.numNodes && !( fighting && dist < 0 ) ) {
+	if ( level.numNodes && obj ) {
+		float	dx = objective[0] - ps->origin[0], dy = objective[1] - ps->origin[1];
+		float	away = sqrt( dx * dx + dy * dy );
+
+		// planting and defusing need to be close; guarding does not
+		arrived = away < ( objFlags & SNDBOT_USE ? 48 : 220 ) && fabs( objective[2] - ps->origin[2] ) < 72;
+		if ( !arrived ) {
+			goalNode = NearestNode( objective );
+			if ( bs->pathPos >= bs->pathLen || level.time > bs->nextPath || bs->path[bs->pathLen - 1] != goalNode ) {
+				FindPath( bs, NearestNode( ps->origin ), goalNode );
+				bs->nextPath = level.time + 3000;
+			}
+			// the last stretch is off the graph
+			if ( away < 180 || bs->pathPos >= bs->pathLen ) {
+				VectorSubtract( objective, ps->origin, move );
+			} else {
+				VectorSubtract( level.nodeOrigin[bs->path[bs->pathPos]], ps->origin, move );
+				if ( move[0] * move[0] + move[1] * move[1] < 40 * 40 && fabs( move[2] ) < 48 ) {
+					bs->pathPos++;
+				}
+			}
+			move[2] = 0;
+			VectorNormalize( move );
+		}
+	} else if ( level.numNodes && !( fighting && dist < 0 ) ) {
 		if ( bs->pathPos >= bs->pathLen || level.time > bs->nextPath ) {
 			int		start, goal;
 
@@ -376,6 +412,10 @@ void G_BotThink( gentity_t *ent ) {
 	} else if ( VectorLengthSquared( move ) > 0.1f ) {
 		vectoangles( move, angles );
 		wantYaw = angles[YAW];
+	} else if ( arrived ) {
+		// keep watch
+		wantYaw = bs->yaw + 40;
+		turn = 90 * msec / 1000.0f;
 	}
 	bs->yaw = TurnToward( bs->yaw, wantYaw, turn );
 	bs->pitch = TurnToward( bs->pitch, wantPitch, turn );
@@ -447,7 +487,7 @@ void G_BotThink( gentity_t *ent ) {
 	}
 
 	if ( trap_Cvar_VariableIntegerValue( "hl_botdebug" ) && level.framenum % 100 == ent - g_entities ) {
-		G_Printf( "bot %i pos %i %i %i tgt %i fight %i path %i/%i fwd %i side %i weap %i ammo %i hp %i\n", (int)( ent - g_entities ),
+		G_Printf( "bot %i obj %i %i %i pos %i %i %i tgt %i fight %i path %i/%i fwd %i side %i weap %i ammo %i hp %i\n", (int)( ent - g_entities ), obj ? (int)objective[0] : 0, obj ? (int)objective[1] : 0, obj ? objFlags : -1,
 			(int)ps->origin[0], (int)ps->origin[1], (int)ps->origin[2], bs->target, fighting, bs->pathPos, bs->pathLen,
 			cmd->forwardmove, cmd->rightmove, ps->weapon, ps->ammo[ps->weapon], ps->stats[STAT_HEALTH] );
 	}
@@ -457,7 +497,7 @@ void G_BotThink( gentity_t *ent ) {
 		vec3_t	d;
 
 		VectorSubtract( ps->origin, bs->stuckPos, d );
-		if ( !fighting && VectorLength( d ) < 30 ) {
+		if ( !fighting && !arrived && VectorLength( d ) < 30 ) {
 			bs->jumpUntil = level.time + 250;
 			bs->pathLen = 0;
 			bs->strafe = rand() & 1 ? 1 : -1;
@@ -469,6 +509,11 @@ void G_BotThink( gentity_t *ent ) {
 	if ( level.time < bs->jumpUntil ) {
 		cmd->upmove = 127;
 		cmd->rightmove = bs->strafe * 127;
+	}
+
+	if ( arrived && ( objFlags & SNDBOT_USE ) ) {
+		cmd->forwardmove = cmd->rightmove = cmd->upmove = 0;
+		cmd->buttons = BUTTON_USE;
 	}
 
 	cmd->angles[PITCH] = ANGLE2SHORT( bs->pitch ) - ps->delta_angles[PITCH];

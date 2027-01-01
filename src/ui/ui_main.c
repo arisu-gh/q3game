@@ -46,10 +46,11 @@ static const char	*hint;				// bottom bar text for whatever is hovered
 static int			confirmPrestige;
 
 static int			mode, mapIndex, bots = 7, skill = 2, limit = 30, minutes = 10;
-static const char	*maps[] = { "depot", "outpost" };
-static const char	*mapTitles[] = { "Depot", "Outpost" };
-static const char	*mapBlurbs[] = { "Shipping yard. Tight lanes, long centre sightline.", "Walled compound. Buildings, rooftop cover, open courtyard." };
-#define NUM_MAPS 2
+static const char	*maps[] = { "depot", "outpost", "township", "railyard" };
+static const char	*mapTitles[] = { "Depot", "Outpost", "Township", "Railyard" };
+static const char	*mapBlurbs[] = { "Shipping yard. Tight lanes, long centre sightline.", "Walled compound. Buildings, rooftop cover, open courtyard.",
+	"Large. A suburban street: houses both sides, back yards to flank through.", "Large. Freight trains in long lanes, warehouses and sniper perches." };
+#define NUM_MAPS 4
 
 static void UI_Init( void );
 static void UI_KeyEvent( int key, int down );
@@ -131,6 +132,26 @@ static const char *CvarString( const char *name ) {
 	return buf;
 }
 
+// Regular and Tactical differ only in which of B and the right stick does crouch or knife
+static void PadBinds( int layout ) {
+	static const char	*binds[][2] = {
+		{ "LEFTSTICK_UP", "+forward" }, { "LEFTSTICK_DOWN", "+back" }, { "LEFTSTICK_LEFT", "+moveleft" },
+		{ "LEFTSTICK_RIGHT", "+moveright" }, { "RIGHTSTICK_LEFT", "+left" }, { "RIGHTSTICK_RIGHT", "+right" },
+		{ "RIGHTSTICK_UP", "+lookup" }, { "RIGHTSTICK_DOWN", "+lookdown" }, { "RIGHTTRIGGER", "+attack" },
+		{ "LEFTTRIGGER", "+button5" }, { "RIGHTSHOULDER", "+button7" }, { "LEFTSHOULDER", "+button10" },
+		{ "A", "+moveup; +padjump" }, { "X", "+button6; +button12" }, { "Y", "weapnext" },
+		{ "LEFTSTICK_CLICK", "+padsprint" }, { "DPAD_UP", "streak 1" }, { "DPAD_RIGHT", "streak 2" },
+		{ "DPAD_DOWN", "streak 3" }, { "DPAD_LEFT", "streak 4" }, { "BACK", "+scores" } };
+	int		i;
+
+	for ( i = 0 ; i < sizeof( binds ) / sizeof( binds[0] ) ; i++ ) {
+		trap_Cmd_ExecuteText( EXEC_APPEND, va( "bind PAD0_%s \"%s\"\n", binds[i][0], binds[i][1] ) );
+	}
+	trap_Cmd_ExecuteText( EXEC_APPEND, va( "bind PAD0_B \"%s\"\n", layout ? "+button9" : "+padcrouch" ) );
+	trap_Cmd_ExecuteText( EXEC_APPEND, va( "bind PAD0_RIGHTSTICK_CLICK \"%s\"\n", layout ? "+padcrouch" : "+button9" ) );
+	trap_Cvar_Set( "hl_padLayout", va( "%i", layout ) );
+}
+
 static void UI_Init( void ) {
 	static vmCvar_t	v;
 	int				i;
@@ -145,15 +166,19 @@ static void UI_Init( void ) {
 	trap_Cvar_Register( &v, "hl_xp", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "hl_prestige", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "cg_killcam", "1", CVAR_ARCHIVE );
+	trap_Cvar_Register( &v, "cg_adsSensitivity", "1.0", CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "hl_loadout", bg_classDefaults[0], CVAR_USERINFO | CVAR_ARCHIVE );
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
 		trap_Cvar_Register( &v, va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
 	}
 	// saved configs from before killstreaks need the new keys
 	trap_Cvar_Register( &v, "hl_binds", "0", CVAR_ARCHIVE );
-	if ( v.integer < 2 ) {
+	if ( v.integer < 4 ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, "bind 4 \"streak 1\"; bind 5 \"streak 2\"; bind 6 \"streak 3\"; bind 7 \"streak 4\"; "
-			"bind b \"+button10\"; bind MOUSE3 \"+button10\"; set hl_binds 2\n" );
+			"bind b \"+button10\"; bind MOUSE3 \"+button10\"; bind e \"+button12\"; set hl_binds 4\n" );
+		// controllers were off, with stick scaling meant for keys
+		trap_Cmd_ExecuteText( EXEC_APPEND, "set in_joystick 1; set in_joystickUseAnalog 1; set j_forward -0.0039; set j_side 0.0039; in_restart\n" );
+		PadBinds( 0 );
 	}
 	Q_strncpyz( address, "127.0.0.1", sizeof( address ) );
 }
@@ -336,7 +361,7 @@ static void RankCard( float x, float y ) {
 static void MainMenu( void ) {
 	Draw_Head( 56, 52, 72, colTitle, "HARDLINE", 0 );
 	Draw_Font( 59, 144, 14, colOlive, "MULTIPLAYER", 0, shd_body, font_body_w, 7 );
-	if ( Item( 0, 180, 340, 27, 58, "Start Game", qfalse, "Play Free-for-All, Team Deathmatch or Gun Game against bots." ) ) SetMenu( M_PLAY );
+	if ( Item( 0, 180, 340, 27, 58, "Start Game", qfalse, "Play Free-for-All, Team Deathmatch, Gun Game or Search and Destroy." ) ) SetMenu( M_PLAY );
 	if ( Item( 0, 208, 340, 27, 58, "Join Server", qfalse, "Connect to a game by address." ) ) SetMenu( M_JOIN );
 	if ( Item( 0, 236, 340, 27, 58, "Create a Class", qfalse, "Choose your weapons, attachments, camos and perk." ) ) SetMenu( M_LOADOUT );
 	if ( Item( 0, 264, 340, 27, 58, "Challenges", qfalse, "Kills unlock attachments, headshots unlock camos." ) ) SetMenu( M_CHALLENGES );
@@ -352,9 +377,10 @@ static void PlayMenu( void ) {
 
 	Title( "START GAME" );
 	Draw_Text( 40, 122, 13, colDim, "Mode", 0 );
-	if ( Button( 180, 118, 108, 22, "Free-for-All", mode == 0 ) ) { mode = 0; limit = 30; }
-	if ( Button( 291, 118, 136, 22, "Team Deathmatch", mode == 1 ) ) { mode = 1; limit = 50; }
-	if ( Button( 430, 118, 88, 22, "Gun Game", mode == 2 ) ) mode = 2;
+	if ( Button( 100, 118, 100, 22, "Free-for-All", mode == 0 ) ) { mode = 0; limit = 30; }
+	if ( Button( 203, 118, 128, 22, "Team Deathmatch", mode == 1 ) ) { mode = 1; limit = 50; }
+	if ( Button( 334, 118, 80, 22, "Gun Game", mode == 2 ) ) mode = 2;
+	if ( Button( 417, 118, 140, 22, "Search & Destroy", mode == 3 ) ) mode = 3;
 
 	d = Stepper( 40, 154, "Map", mapTitles[mapIndex] );
 	mapIndex = ( mapIndex + d + NUM_MAPS ) % NUM_MAPS;
@@ -370,6 +396,11 @@ static void PlayMenu( void ) {
 		if ( d < 1 ) d = 2;
 		d += Stepper( 40, 252, "Kills per level", va( "%i", d ) );
 		trap_Cvar_Set( "hl_ggKills", va( "%i", d < 1 ? 1 : d > 5 ? 5 : d ) );
+	} else if ( mode == 3 ) {
+		d = (int)trap_Cvar_VariableValue( "hl_sndRounds" );
+		if ( d < 1 ) d = 6;
+		d += Stepper( 40, 252, "Rounds to win", va( "%i", d ) );
+		trap_Cvar_Set( "hl_sndRounds", va( "%i", d < 1 ? 1 : d > 15 ? 15 : d ) );
 	} else {
 		limit += 5 * Stepper( 40, 252, "Score limit", va( "%i", limit ) );
 	}
@@ -381,7 +412,7 @@ static void PlayMenu( void ) {
 
 	if ( Item( 0, 330, 260, 30, 40, "Start Match", qtrue, NULL ) ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, va( "g_gametype %i; hl_bots %i; hl_skill %i; fraglimit %i; timelimit %i; map %s\n",
-			mode == 1 ? GT_TEAM : mode == 2 ? GT_GUNGAME : GT_FFA, bots, skill, limit, minutes, maps[mapIndex] ) );
+			mode == 1 ? GT_TEAM : mode == 2 ? GT_GUNGAME : mode == 3 ? GT_SND : GT_FFA, bots, skill, limit, minutes, maps[mapIndex] ) );
 		SetMenu( M_NONE );
 	}
 }
@@ -628,12 +659,74 @@ static void ChallengesMenu( void ) {
 	hint = va( "Each attachment or camo unlocked is worth %i XP.", CHALLENGE_XP );
 }
 
+static int	barracksTab;
+
+static void StatLine( float x, float y, const char *label, const char *value ) {
+	Draw_Rect( x, y, 254, 19, colPanel );
+	Draw_Text( x + 8, y + 3, 11, colDim, label, 0 );
+	Draw_Text( x + 246, y + 3, 11, colWhite, value, 2 );
+}
+
+static const char *Ratio( int a, int b ) {
+	return va( "%.2f", (float)a / ( b > 0 ? b : 1 ) );
+}
+
+// the career record the game keeps in hl_stats
+static void ServiceRecord( void ) {
+	int		s[NUM_STATS], i, w, kills, heads, best, bestKills;
+	char	*p;
+	float	y;
+
+	p = (char *)CvarString( "hl_stats" );
+	for ( i = 0 ; i < NUM_STATS ; i++ ) {
+		s[i] = atoi( COM_Parse( &p ) );
+	}
+	best = 0;
+	bestKills = 0;
+	for ( w = FIRST_GUN ; w <= LAST_GUN ; w++ ) {
+		BG_ParseProgress( CvarString( va( "hl_w%i", w ) ), &kills, &heads );
+		if ( kills > bestKills ) {
+			best = w;
+			bestKills = kills;
+		}
+	}
+
+	Draw_Text( 40, 112, 10, colOlive, "CAREER", 0 );
+	y = 128;
+	StatLine( 40, y, "Time played", va( "%ih %02im", s[ST_TIME] / 3600, s[ST_TIME] / 60 % 60 ) );
+	StatLine( 40, y += 21, "Matches finished", va( "%i", s[ST_MATCHES] ) );
+	StatLine( 40, y += 21, "Wins", va( "%i", s[ST_WINS] ) );
+	StatLine( 40, y += 21, "Losses", va( "%i", s[ST_MATCHES] - s[ST_WINS] ) );
+	StatLine( 40, y += 21, "Kills", va( "%i", s[ST_KILLS] ) );
+	StatLine( 40, y += 21, "Deaths", va( "%i", s[ST_DEATHS] ) );
+	StatLine( 40, y += 21, "Kill / death ratio", Ratio( s[ST_KILLS], s[ST_DEATHS] ) );
+	StatLine( 40, y += 21, "Headshot kills", va( "%i", s[ST_HEADSHOTS] ) );
+	StatLine( 40, y += 21, "Knife kills", va( "%i", s[ST_KNIFE] ) );
+	StatLine( 40, y += 21, "Favourite gun", best ? va( "%s  (%i)", bg_weapons[best].name, bestKills ) : "-" );
+
+	Draw_Text( 306, 112, 10, colOlive, "KILLSTREAKS", 0 );
+	y = 128;
+	StatLine( 306, y, "Best killstreak", va( "%i", s[ST_BESTSTREAK] ) );
+	for ( i = 0 ; i < NUM_STREAKS ; i++ ) {
+		StatLine( 306, y += 21, va( "%s used", bg_streakNames[i] ), va( "%i", s[ST_AIRSTRIKE + i] ) );
+	}
+	Draw_Text( 306, y += 30, 10, colOlive, "SEARCH AND DESTROY", 0 );
+	StatLine( 306, y += 16, "Bombs planted", va( "%i", s[ST_PLANTS] ) );
+	StatLine( 306, y += 21, "Bombs defused", va( "%i", s[ST_DEFUSES] ) );
+}
+
 static void BarracksMenu( void ) {
 	int		xp, rank, lo, hi, prestige, i;
 	float	x;
 	vec4_t	faded;
 
 	Title( "BARRACKS" );
+	if ( Button( 390, 62, 82, 20, "Rank", barracksTab == 0 ) ) barracksTab = 0;
+	if ( Button( 478, 62, 82, 20, "Stats", barracksTab == 1 ) ) barracksTab = 1;
+	if ( barracksTab ) {
+		ServiceRecord();
+		return;
+	}
 	xp = (int)XP();
 	prestige = (int)trap_Cvar_VariableValue( "hl_prestige" );
 	rank = BG_RankForXP( xp );
@@ -727,6 +820,8 @@ static int Resolutions( int res[][2] ) {
 	return n;
 }
 
+static int	resSel = -1;
+
 static void SettingsMenu( void ) {
 	int		full, w, d, i;
 	int		res[MAX_RES][2], count;
@@ -748,32 +843,90 @@ static void SettingsMenu( void ) {
 	if ( Stepper( 40, 324, "Kill cam", i ? "On" : "Off" ) ) {
 		trap_Cvar_Set( "cg_killcam", i ? "0" : "1" );
 	}
-	w = (int)trap_Cvar_VariableValue( "r_customwidth" );
+	// the video cvars are latched: they read the old value until Apply, so remember the pick here
 	count = Resolutions( res );
-	for ( i = count - 1 ; i > 0 && ( res[i][0] > w || ( res[i][0] == w && res[i][1] > (int)trap_Cvar_VariableValue( "r_customheight" ) ) ) ; i-- ) {
+	if ( resSel < 0 || resSel > count ) {
+		resSel = 0;		// the desktop's own size
+		if ( (int)trap_Cvar_VariableValue( "r_mode" ) == -1 ) {
+			w = (int)trap_Cvar_VariableValue( "r_customwidth" );
+			for ( i = 0 ; i < count ; i++ ) {
+				if ( res[i][0] == w && res[i][1] == (int)trap_Cvar_VariableValue( "r_customheight" ) ) {
+					resSel = i + 1;
+				}
+			}
+		}
 	}
-	d = Stepper( 40, 298, "Resolution", va( "%ix%i", res[i][0], res[i][1] ) );
+	d = Stepper( 40, 298, "Resolution", resSel ? va( "%ix%i", res[resSel - 1][0], res[resSel - 1][1] ) : "Desktop" );
 	if ( d ) {
-		i = ( i + d + count ) % count;
-		trap_Cvar_Set( "r_mode", "-1" );
-		trap_Cvar_Set( "r_customwidth", va( "%i", res[i][0] ) );
-		trap_Cvar_Set( "r_customheight", va( "%i", res[i][1] ) );
+		resSel = ( resSel + d + count + 1 ) % ( count + 1 );
+		if ( resSel ) {
+			trap_Cvar_Set( "r_mode", "-1" );
+			trap_Cvar_Set( "r_customwidth", va( "%i", res[resSel - 1][0] ) );
+			trap_Cvar_Set( "r_customheight", va( "%i", res[resSel - 1][1] ) );
+		} else {
+			trap_Cvar_Set( "r_mode", "-2" );
+		}
 	}
+	Draw_Text( 372, 301, 11, colDim, va( "Now %ix%i", glconfig.vidWidth, glconfig.vidHeight ), 0 );
 	if ( Item( 0, 360, 260, 28, 40, "Apply Video", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
+}
+
+static int	controlsTab;
+
+static void PadMenu( void ) {
+	static const char	*rows[][2] = {
+		{ "Move / look", "Left / right stick" }, { "Fire / aim down sights", "RT / LT" }, { "Frag grenade", "RB" },
+		{ "Grenade launcher", "LB" }, { "Jump", "A" }, { "Crouch (tap)", "B" }, { "Reload, plant, defuse", "X" },
+		{ "Switch weapon or cannon", "Y" }, { "Sprint (tap)", "Click left stick" }, { "Knife", "Click right stick" },
+		{ "Killstreaks", "D-pad" }, { "Scoreboard / menu", "Back / Start" } };
+	const char	*value;
+	int			i, d, layout;
+	float		sens;
+	int			invert;
+
+	layout = (int)trap_Cvar_VariableValue( "hl_padLayout" ) != 0;
+	if ( Stepper( 40, 96, "Layout", layout ? "Tactical" : "Regular" ) ) {
+		PadBinds( !layout );
+	}
+	sens = trap_Cvar_VariableValue( "joy_sensitivity" );
+	d = Stepper( 40, 122, "Look speed", va( "%.1f", sens ) );
+	if ( d ) {
+		sens += d * 0.1f;
+		trap_Cvar_Set( "joy_sensitivity", va( "%.1f", sens < 0.3f ? 0.3f : sens > 2.5f ? 2.5f : sens ) );
+	}
+	invert = (int)trap_Cvar_VariableValue( "joy_invert" );
+	if ( Stepper( 40, 148, "Invert look", invert ? "On" : "Off" ) ) {
+		trap_Cvar_Set( "joy_invert", invert ? "0" : "1" );
+	}
+	for ( i = 0 ; i < 12 ; i++ ) {
+		value = rows[i][1];
+		// Tactical swaps these two
+		if ( layout && i == 5 ) value = "Click right stick";
+		if ( layout && i == 9 ) value = "B";
+		Draw_Rect( 40, 184 + i * 20, 520, 18, colPanel );
+		Draw_Text( 52, 186 + i * 20, 12, colDim, rows[i][0], 0 );
+		Draw_Text( 548, 186 + i * 20, 12, colWhite, value, 2 );
+	}
 }
 
 static void ControlsMenu( void ) {
 	static const char *rows[][2] = {
 		{ "Move", "W A S D" }, { "Sprint", "Shift" }, { "Jump / Crouch", "Space / Ctrl or C" },
 		{ "Fire", "Mouse 1" }, { "Aim down sights", "Mouse 2" }, { "Reload", "R" },
-		{ "Frag grenade", "G" }, { "Quick melee", "V or F" }, { "Primary / Secondary / Knife", "1 / 2 / 3" },
+		{ "Frag grenade", "G" }, { "Quick melee", "V or F" }, { "Plant / defuse", "E" }, { "Primary / Secondary / Knife", "1 / 2 / 3" },
 		{ "Swap weapon", "Q or wheel" }, { "Loadouts", "L" }, { "Scoreboard", "Tab" }, { "Chat", "T" },
 		{ "Killstreaks", "4 / 5 / 6 / 7" }, { "Grenade launcher", "B or Mouse 3" }, { "AC-130 cannons", "1 / 2 / 3 or wheel" }
 	};
 	int		i;
 
 	Title( "CONTROLS" );
-	for ( i = 0 ; i < 16 ; i++ ) {
+	if ( Button( 340, 62, 106, 20, "Keyboard", controlsTab == 0 ) ) controlsTab = 0;
+	if ( Button( 454, 62, 106, 20, "Controller", controlsTab == 1 ) ) controlsTab = 1;
+	if ( controlsTab ) {
+		PadMenu();
+		return;
+	}
+	for ( i = 0 ; i < 17 ; i++ ) {
 		Draw_Rect( 40, 92 + i * 20, 380, 18, colPanel );
 		Draw_Text( 48, 94 + i * 20, 12, colDim, rows[i][0], 0 );
 		Draw_Text( 412, 94 + i * 20, 12, colWhite, rows[i][1], 2 );
@@ -790,7 +943,7 @@ static void InGameMenu( void ) {
 	Draw_Head( 40, 60, 40, colTitle, "HARDLINE", 0 );
 	if ( Item( 0, 130, 280, 28, 40, "Resume", qfalse, NULL ) ) SetMenu( M_NONE );
 	if ( Item( 0, 160, 280, 28, 40, "Change Class", qfalse, NULL ) ) SetMenu( M_LOADOUT );
-	if ( gt == GT_TEAM ) {
+	if ( TEAM_GAME( gt ) ) {
 		if ( Item( 0, 190, 280, 28, 40, "Join Red", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team red\n" ); SetMenu( M_NONE ); }
 		if ( Item( 0, 220, 280, 28, 40, "Join Blue", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team blue\n" ); SetMenu( M_NONE ); }
 	} else if ( Item( 0, 190, 280, 28, 40, "Join Fight", qfalse, NULL ) ) {
