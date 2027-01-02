@@ -1471,10 +1471,10 @@ PM_BeginWeaponChange
 ===============
 */
 static void PM_BeginWeaponChange( int weapon ) {
-	if ( weapon <= WP_NONE || weapon >= WP_GRENADE ) {
+	if ( !IS_HELD( weapon ) ) {
 		return;
 	}
-	if ( !( pm->ps->stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
+	if ( !BG_HasWeapon( pm->ps, weapon ) ) {
 		return;
 	}
 	if ( pm->ps->weaponstate == WEAPON_DROPPING ) {
@@ -1489,7 +1489,7 @@ static void PM_FinishWeaponChange( void ) {
 	int		weapon;
 
 	weapon = pm->cmd.weapon;
-	if ( weapon <= WP_NONE || weapon >= WP_GRENADE || !( pm->ps->stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
+	if ( !BG_HasWeapon( pm->ps, weapon ) ) {
 		weapon = pm->ps->weapon;
 	}
 	pm->ps->weapon = weapon;
@@ -1510,7 +1510,7 @@ static void PM_StartReload( void ) {
 	int					msec;
 
 	w = &bg_weapons[pm->ps->weapon];
-	if ( !w->mag || pm->ps->ammo[pm->ps->weapon] >= BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) || pm->ps->stats[PM_ReserveStat()] <= 0 ) {
+	if ( !w->mag || *BG_Clip( pm->ps, pm->ps->weapon ) >= BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) || pm->ps->stats[PM_ReserveStat()] <= 0 ) {
 		return;
 	}
 	msec = w->reloadMsec;
@@ -1683,17 +1683,17 @@ static void PM_Weapon( void ) {
 		return;
 	}
 	if ( pm->ps->weaponstate == WEAPON_RELOADING ) {
-		need = BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) - pm->ps->ammo[pm->ps->weapon];
+		need = BG_MagSize( pm->ps->weapon, BG_Attachment( pm->ps, pm->ps->weapon ) ) - *BG_Clip( pm->ps, pm->ps->weapon );
 		reserve = pm->ps->stats[PM_ReserveStat()];
 		if ( need > reserve ) {
 			need = reserve;
 		}
-		pm->ps->ammo[pm->ps->weapon] += need;
+		*BG_Clip( pm->ps, pm->ps->weapon ) += need;
 		pm->ps->stats[PM_ReserveStat()] -= need;
 		pm->ps->weaponstate = WEAPON_READY;
 	}
 
-	if ( pm->cmd.buttons & BUTTON_RELOAD ) {
+	if ( ( pm->cmd.buttons & BUTTON_RELOAD ) || ( ( w->flags & WF_ROCKET ) && !*BG_Clip( pm->ps, pm->ps->weapon ) ) ) {
 		PM_StartReload();
 		if ( pm->ps->weaponstate == WEAPON_RELOADING ) {
 			return;
@@ -1713,7 +1713,7 @@ static void PM_Weapon( void ) {
 	}
 	pm->ps->pm_flags |= PMF_FIRE_HELD;
 
-	if ( pm->ps->weapon != WP_KNIFE && pm->ps->ammo[pm->ps->weapon] <= 0 ) {
+	if ( pm->ps->weapon != WP_KNIFE && *BG_Clip( pm->ps, pm->ps->weapon ) <= 0 ) {
 		PM_AddEvent( EV_NOAMMO );
 		pm->ps->weaponTime = 300;
 		PM_StartReload();
@@ -1724,7 +1724,7 @@ static void PM_Weapon( void ) {
 	if ( pm->ps->weapon == WP_KNIFE ) {
 		PM_AddEvent( EV_MELEE );
 	} else {
-		pm->ps->ammo[pm->ps->weapon]--;
+		( *BG_Clip( pm->ps, pm->ps->weapon ) )--;
 		PM_AddEvent( EV_FIRE_WEAPON );
 		PM_Recoil();
 	}
@@ -1852,7 +1852,7 @@ void PmoveSingle (pmove_t *pmove) {
 
 	// set the firing flag for continuous beam weapons
 	if ( !(pm->ps->pm_flags & PMF_RESPAWNED) && pm->ps->pm_type != PM_INTERMISSION && pm->ps->pm_type != PM_NOCLIP
-		&& ( pm->cmd.buttons & BUTTON_ATTACK ) && pm->ps->ammo[ pm->ps->weapon ] ) {
+		&& ( pm->cmd.buttons & BUTTON_ATTACK ) && *BG_Clip( pm->ps, pm->ps->weapon ) ) {
 		pm->ps->eFlags |= EF_FIRING;
 	} else {
 		pm->ps->eFlags &= ~EF_FIRING;

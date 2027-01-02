@@ -356,8 +356,18 @@ def textures():
     sky()
     hud()
 
+def snow_texture(S):
+    drift = fbm(S, 5, 5); fine = fbm(S, 64, 3)
+    img = tint(S, (214, 222, 233)) + (drift - 0.5)[..., None] * 46 + (fine - 0.5)[..., None] * 22
+    tracks = np.clip((fbm(S, 9, 4) - 0.62) * 6, 0, 1)
+    img = mix(img, (168, 176, 188), tracks * 0.7)
+    sparkle = rng.random((S, S)) > 0.997
+    img[sparkle] = (250, 252, 255)
+    material('textures/hl/snow', img, drift * 2 + fine - tracks, 0.12, 0.3, 1.4)
+
 def gun_camos(S):
     gold_reflection()
+    snow_texture(S)
     def blobs(colors, cells, cover):
         img = tint(S, colors[0])
         for i, c in enumerate(colors[1:]):
@@ -428,6 +438,14 @@ def sky():
         haze = np.clip(1 - np.abs(el) / 0.07, 0, 1)[..., None] * 0.35
         col = col * (1 - haze) + np.array((190, 196, 200)) * haze
         save('env/hl_' + name, col)
+        # the same horizon under a heavy snow sky
+        grey = np.array((186, 192, 200)) * (1 - up ** 0.6) + np.array((128, 138, 156)) * up ** 0.6
+        grey = grey + (np.clip(c, 0, 1) - 0.5)[..., None] * 60 * np.clip(d[..., 2:3] * 5, 0, 1)
+        grey = layer(grey, skyline[0], (158, 167, 180))
+        grey = layer(grey, skyline[0] * 0.6, (198, 204, 214))
+        haze = np.clip(1 - np.abs(el) / 0.09, 0, 1)[..., None] * 0.55
+        grey = grey * (1 - haze) + np.array((190, 196, 206)) * haze
+        save('env/hlsnow_' + name, grey)
 
 def hud():
     # font sheet: 16 x 16 cells
@@ -479,6 +497,7 @@ def hud():
     radial(64, lambda u, v, r: np.where(r < 0.3, 0.95, np.clip((0.85 - r) * 1.6, 0, 1) * fbm(64, 8)), (18, 16, 14), 'gfx/fx/hole')
     radial(128, lambda u, v, r: (1 - r) * 2.6 * fbm(128, 6), (12, 10, 9), 'gfx/fx/scorch')
     radial(64, lambda u, v, r: (1 - r) * 1.1, (0, 0, 0), 'gfx/fx/shadow')
+    radial(32, lambda u, v, r: (1 - r) * 2.2, (255, 255, 255), 'gfx/fx/snow')
 
 # ---------------------------------------------------------------- MD3 models
 class Model:
@@ -939,12 +958,220 @@ def knife(m):
     m.plate('steel', [(1.9, -0.6), (8.4, -0.65), (10.6, 0.55), (10.4, 0.75), (7.8, 0.75), (1.9, 0.75)], -0.14, 0.14, 0.11)
     m.box('black', 2.4, 7.4, -0.15, 0.15, 0.12, 0.34, 0.05)
 
+# ---- the unlockable guns
+def grip(m, x=0.0, mat='polymer'):
+    m.plate(mat, [(x - 0.5, -0.5), (x + 1.25, -0.7), (x + 0.7, -2.0), (x + 0.2, -3.9), (x - 1.6, -3.8), (x - 1.0, -2.0), (x - 1.1, -0.8)], -0.6, 0.6, 0.28)
+
+def ak(m):
+    m.plate('gunmetal', [(-4.2, -0.4), (5.6, -0.4), (5.6, 1.7), (4.6, 2.15), (-2.8, 2.15), (-4.2, 1.5)], -0.76, 0.76, 0.22)
+    m.loft('wood', [((5.6, 0, 0.75), (0, 0.9, 0), (0, 0, 0.85)), ((6.2, 0, 0.7), (0, 1.12, 0), (0, 0, 1.05)),
+                    ((10.6, 0, 0.9), (0, 0.9, 0), (0, 0, 0.8)), ((11.0, 0, 1.0), (0, 0.7, 0), (0, 0, 0.6))], 18)
+    m.loft('wood', [((5.8, 0, 2.15), (0, 0.6, 0), (0, 0, 0.42)), ((10.6, 0, 2.15), (0, 0.55, 0), (0, 0, 0.38))], 14)
+    m.cyl('gunmetal', (10.8, 0, 1.2), (18.2, 0, 1.2), 0.34)
+    m.cyl('gunmetal', (10.8, 0, 2.15), (14.6, 0, 2.15), 0.26)
+    m.box('black', 14.4, 15.4, -0.36, 0.36, 1.0, 2.5, 0.08)
+    m.cyl('black', (17.6, 0, 1.2), (19.2, 0, 1.2), 0.5)
+    m.plate('black', [(2.3, -0.4), (4.5, -0.4), (5.2, -2.4), (6.9, -4.6), (8.4, -5.8), (7.0, -6.9), (5.2, -5.4), (3.4, -3.0)], -0.5, 0.5, 0.14)
+    grip(m, 0.0, 'wood')
+    trigger(m, 0.9, 2.3, -0.4, 'gunmetal')
+    m.plate('wood', [(-4.2, 1.5), (-10.6, 0.9), (-11.4, 0.7), (-11.4, -2.6), (-9.8, -2.6), (-4.2, -0.4)], -0.64, 0.64, 0.32)
+    m.plate('black', [(-11.3, 0.8), (-12.0, 0.7), (-12.0, -2.65), (-11.3, -2.7)], -0.72, 0.72, 0.16)
+    screws(m, [(-3.0, 0.6), (3.6, 0.5)], 0.76)
+    m.tube('steel', [(1.6, -0.75, 1.5), (1.8, -1.6, 1.4)], [0.2, 0.26], 8)
+
+def fal(m):
+    m.plate('gunmetal', [(-4.6, -0.5), (6.0, -0.5), (6.0, 1.9), (5.2, 2.25), (-3.6, 2.25), (-4.6, 1.6)], -0.82, 0.82, 0.24)
+    m.loft('fde', [((6.0, 0, 0.9), (0, 1.0, 0), (0, 0, 1.1)), ((6.6, 0, 0.9), (0, 1.12, 0), (0, 0, 1.2)),
+                   ((13.4, 0, 1.0), (0, 0.95, 0), (0, 0, 1.0)), ((14.0, 0, 1.1), (0, 0.7, 0), (0, 0, 0.75))], 20)
+    rail(m, -3.4, 5.0, 2.22)
+    m.cyl('gunmetal', (13.8, 0, 1.3), (21.5, 0, 1.3), 0.36)
+    m.cyl('black', (21.0, 0, 1.3), (23.4, 0, 1.3), 0.52)
+    m.plate('black', [(2.2, -0.5), (5.0, -0.5), (5.3, -4.0), (2.7, -4.2)], -0.56, 0.56, 0.16)
+    grip(m)
+    trigger(m, 0.9, 2.2, -0.5, 'gunmetal')
+    m.plate('fde', [(-4.6, 1.8), (-12.2, 1.7), (-12.4, -2.6), (-11.0, -2.6), (-8.4, -0.4), (-4.6, -0.3)], -0.68, 0.68, 0.32)
+    m.plate('black', [(-12.3, 1.8), (-13.0, 1.7), (-13.1, -2.65), (-12.35, -2.7)], -0.78, 0.78, 0.18)
+    screws(m, [(-3.4, 0.6), (4.8, 0.6)], 0.82)
+
+def uzi(m):
+    m.plate('gunmetal', [(-3.4, -0.5), (5.4, -0.5), (5.4, 2.0), (4.9, 2.25), (-3.0, 2.25), (-3.4, 1.8)], -0.8, 0.8, 0.2)
+    m.cyl('black', (5.4, 0, 1.2), (6.6, 0, 1.2), 0.6)
+    m.cyl('gunmetal', (6.5, 0, 1.2), (8.6, 0, 1.2), 0.34)
+    m.plate('polymer', [(-0.9, -0.5), (1.1, -0.5), (0.5, -3.6), (-1.6, -3.4)], -0.62, 0.62, 0.24)
+    m.plate('black', [(-0.6, -3.4), (0.4, -3.5), (0.0, -6.6), (-1.1, -6.5)], -0.4, 0.4, 0.1)
+    m.plate('polymer', [(2.8, -0.5), (5.2, -0.5), (5.0, -1.5), (3.0, -1.5)], -0.7, 0.7, 0.2)
+    trigger(m, 0.9, 2.5, -0.5)
+    for sd in (-0.6, 0.6):
+        m.cyl('gunmetal', (-3.4, sd, 1.4), (-6.0, sd, 1.4), 0.2, n=10)
+    m.plate('black', [(-5.9, 2.0), (-6.7, 1.9), (-6.8, -0.9), (-6.0, -1.0)], -0.85, 0.85, 0.22)
+    screws(m, [(-2.4, 0.5), (4.2, 0.5)], 0.8)
+    m.box('black', -0.5, 2.5, -0.84, -0.76, 1.1, 1.7, 0.03)
+
+def p90(m):
+    m.plate('polymer', [(-9.0, 1.9), (7.4, 1.9), (8.4, 0.9), (7.4, -0.2), (4.2, -0.8), (3.0, -2.6), (1.8, -2.4), (2.2, -0.8),
+                        (1.0, -1.2), (0.2, -3.4), (-1.8, -3.2), (-1.4, -1.4), (-3.0, -0.8), (-6.0, -2.4), (-9.6, -2.0)], -0.95, 0.95, 0.4)
+    m.plate('black', [(-6.4, 1.9), (3.6, 1.9), (3.2, 2.55), (-6.0, 2.55)], -0.66, 0.66, 0.2)
+    for k in range(9):
+        m.box('brass', -5.4 + k * 0.9, -5.0 + k * 0.9, -0.69, 0.69, 2.05, 2.35, 0.04)
+    rail(m, 3.8, 6.8, 1.9)
+    m.cyl('gunmetal', (8.2, 0, 1.0), (10.4, 0, 1.0), 0.34)
+    m.cyl('black', (10.0, 0, 1.0), (11.0, 0, 1.0), 0.46)
+    trigger(m, 0.9, 2.4, -0.9)
+    screws(m, [(-7.6, 0.4), (5.8, 0.6)], 0.95)
+
+def aa12(m):
+    m.plate('gunmetal', [(-5.0, -0.6), (6.4, -0.6), (6.4, 2.2), (5.4, 2.5), (-4.2, 2.5), (-5.0, 1.8)], -1.0, 1.0, 0.34)
+    m.loft('polymer', [((6.4, 0, 0.8), (0, 1.05, 0), (0, 0, 1.35)), ((7.0, 0, 0.8), (0, 1.25, 0), (0, 0, 1.5)),
+                       ((12.4, 0, 0.9), (0, 1.15, 0), (0, 0, 1.3)), ((13.0, 0, 1.0), (0, 0.85, 0), (0, 0, 0.95))], 20)
+    m.cyl('gunmetal', (12.8, 0, 1.4), (18.4, 0, 1.4), 0.62)
+    m.cyl('black', (17.8, 0, 1.4), (18.9, 0, 1.4), 0.75)
+    m.cyl('black', (3.6, -1.1, -2.6), (3.6, 1.1, -2.6), 2.25, n=28)
+    m.cyl('steel', (3.6, -1.18, -2.6), (3.6, 1.18, -2.6), 0.5)
+    m.box('black', 2.4, 4.8, -0.6, 0.6, -0.9, -0.4, 0.1)
+    grip(m, -0.4)
+    trigger(m, 0.4, 1.6, -0.6, 'gunmetal')
+    m.plate('polymer', [(-5.0, 2.2), (-11.6, 2.0), (-11.8, -2.2), (-9.8, -2.2), (-7.6, -0.4), (-5.0, -0.5)], -0.85, 0.85, 0.38)
+    rail(m, -3.6, 4.6, 2.48, 0.5)
+    screws(m, [(-3.8, 0.5), (5.2, 0.8)], 1.0)
+
+def dragunov(m):
+    m.plate('gunmetal', [(-4.4, -0.4), (5.6, -0.4), (5.6, 1.7), (4.4, 2.15), (-3.4, 2.15), (-4.4, 1.5)], -0.72, 0.72, 0.22)
+    m.loft('wood', [((5.6, 0, 0.8), (0, 0.85, 0), (0, 0, 0.9)), ((6.2, 0, 0.8), (0, 0.98, 0), (0, 0, 1.0)),
+                    ((12.4, 0, 1.0), (0, 0.72, 0), (0, 0, 0.75)), ((13.0, 0, 1.1), (0, 0.55, 0), (0, 0, 0.55))], 16)
+    m.cyl('gunmetal', (12.8, 0, 1.3), (25.0, 0, 1.3), 0.3)
+    m.cyl('black', (23.6, 0, 1.3), (26.4, 0, 1.3), 0.48)
+    m.plate('black', [(2.2, -0.4), (4.8, -0.4), (5.5, -2.8), (3.0, -3.2)], -0.5, 0.5, 0.14)
+    grip(m, -0.3, 'wood')
+    trigger(m, 0.6, 2.0, -0.4, 'gunmetal')
+    m.plate('wood', [(-4.4, 1.5), (-7.0, 1.2), (-8.0, 1.6), (-13.0, 1.5), (-13.2, -3.2), (-11.4, -3.2), (-6.2, -1.6), (-4.4, -0.4)], -0.6, 0.6, 0.3)
+    m.plate('wood', [(-6.6, -0.2), (-10.4, -0.3), (-10.8, -2.0), (-7.4, -1.1)], -0.66, 0.66, 0.1)
+    for x in (-1.6, 2.6):
+        m.box('black', x, x + 0.7, -0.4, 0.4, 2.1, 3.1, 0.1)
+    m.cyl('black', (-3.4, 0, 3.6), (4.2, 0, 3.6), 0.62)
+    m.cyl('black', (4.2, 0, 3.6), (6.4, 0, 3.6), 0.62, 1.0)
+    m.cyl('black', (-5.2, 0, 3.6), (-3.4, 0, 3.6), 0.9, 0.62)
+    m.cyl('lens', (6.35, 0, 3.6), (6.5, 0, 3.6), 0.85)
+    m.cyl('lens', (-5.3, 0, 3.6), (-5.2, 0, 3.6), 0.7)
+
+def barrett(m):
+    m.plate('fde', [(-6.0, -0.8), (8.0, -0.8), (9.6, 0.2), (9.6, 2.0), (8.4, 2.5), (-4.4, 2.5), (-6.0, 1.8)], -1.05, 1.05, 0.34)
+    m.cyl('gunmetal', (9.4, 0, 1.4), (26.0, 0, 1.4), 0.62)
+    for k in range(5):
+        m.cyl('black', (10.4 + k * 1.2, 0, 1.4), (11.0 + k * 1.2, 0, 1.4), 0.72)
+    m.box('black', 26.0, 29.2, -1.15, 1.15, 0.7, 2.1, 0.25)
+    for k in range(3):
+        m.box('steel', 26.5 + k * 0.95, 26.9 + k * 0.95, -1.2, 1.2, 0.95, 1.85, 0.06)
+    m.plate('black', [(2.4, -0.8), (6.2, -0.8), (6.4, -4.2), (2.8, -4.4)], -0.72, 0.72, 0.2)
+    grip(m, -0.4)
+    trigger(m, 0.4, 1.9, -0.8, 'gunmetal')
+    m.plate('fde', [(-6.0, 2.0), (-13.4, 1.8), (-13.6, -3.4), (-11.4, -3.4), (-8.6, -1.4), (-6.0, -0.8)], -0.85, 0.85, 0.38)
+    m.plate('black', [(-13.5, 1.9), (-14.4, 1.8), (-14.5, -3.45), (-13.55, -3.5)], -0.95, 0.95, 0.2)
+    rail(m, -3.6, 7.6, 2.48, 0.6)
+    for x in (-1.4, 3.6):
+        m.box('black', x, x + 0.9, -0.55, 0.55, 2.5, 3.4, 0.12)
+    m.cyl('black', (-3.6, 0, 4.2), (6.6, 0, 4.2), 0.8)
+    m.cyl('black', (6.6, 0, 4.2), (9.0, 0, 4.2), 0.8, 1.4)
+    m.cyl('black', (9.0, 0, 4.2), (10.2, 0, 4.2), 1.4)
+    m.cyl('black', (-6.0, 0, 4.2), (-3.6, 0, 4.2), 1.1, 0.8)
+    m.cyl('lens', (10.15, 0, 4.2), (10.3, 0, 4.2), 1.18)
+    m.cyl('lens', (-6.1, 0, 4.2), (-6.0, 0, 4.2), 0.85)
+    m.cyl('black', (1.4, 0, 4.9), (1.4, 0, 5.8), 0.5)
+    for sd in (-1, 1):
+        m.tube('black', [(15, sd * 0.7, 0.8), (21, sd * 2.0, -2.4)], [0.34, 0.28], 8)
+    screws(m, [(-4.2, 0.4), (7.0, 0.6)], 1.05)
+
+def rpd(m):
+    m.plate('gunmetal', [(-5.0, -0.5), (6.0, -0.5), (6.6, 0.2), (6.6, 2.1), (-4.0, 2.1), (-5.0, 1.4)], -0.95, 0.95, 0.28)
+    m.loft('wood', [((6.6, 0, 0.7), (0, 0.95, 0), (0, 0, 0.9)), ((7.2, 0, 0.6), (0, 1.15, 0), (0, 0, 1.05)),
+                    ((11.4, 0, 0.9), (0, 0.9, 0), (0, 0, 0.75))], 16)
+    m.cyl('gunmetal', (6.6, 0, 1.6), (21.0, 0, 1.6), 0.42)
+    m.cyl('gunmetal', (11.2, 0, 0.7), (17.0, 0, 0.7), 0.28)
+    m.cyl('black', (20.4, 0, 1.6), (22.2, 0, 1.6), 0.55)
+    m.cyl('fde', (3.2, -1.15, -2.8), (3.2, 1.15, -2.8), 2.4, n=28)
+    m.cyl('black', (3.2, -1.22, -2.8), (3.2, 1.22, -2.8), 0.45)
+    m.box('black', 2.0, 4.4, -0.7, 0.7, -0.9, -0.4, 0.1)
+    for k in range(4):
+        m.cyl('brass', (1.6 + k * 0.5, -0.95, -0.6), (1.6 + k * 0.5, -1.5, -0.75), 0.18, n=8)
+    grip(m, -0.4, 'wood')
+    trigger(m, 0.4, 1.8, -0.5, 'gunmetal')
+    m.plate('wood', [(-5.0, 1.4), (-12.2, 1.2), (-12.4, -2.8), (-10.4, -2.8), (-7.6, -0.9), (-5.0, -0.5)], -0.7, 0.7, 0.34)
+    for sd in (-1, 1):
+        m.tube('black', [(14, sd * 0.5, 0.4), (19.6, sd * 1.3, -1.6)], [0.24, 0.2], 8)
+    screws(m, [(-3.8, 0.4), (4.4, 1.0)], 0.95)
+
+def glock(m):
+    m.plate('gunmetal', [(-2.2, 0.75), (5.0, 0.75), (5.0, 2.0), (4.7, 2.15), (-2.0, 2.15), (-2.2, 1.9)], -0.56, 0.56, 0.12)
+    m.plate('polymer', [(-2.1, 0.8), (4.8, 0.8), (4.7, -0.1), (1.9, -0.15), (0.6, -0.4), (-1.5, -0.1)], -0.52, 0.52, 0.14)
+    m.plate('polymer', [(-1.5, 0.1), (0.7, 0.0), (-0.2, -3.7), (-2.5, -3.4)], -0.58, 0.58, 0.24)
+    m.plate('black', [(-2.2, -3.4), (-0.4, -3.7), (-0.9, -5.9), (-2.8, -5.6)], -0.46, 0.46, 0.1)
+    for k in range(4):
+        for sd in (-1, 1):
+            m.box('black', -1.9 + k * 0.34, -1.74 + k * 0.34, sd * 0.56 - 0.03, sd * 0.56 + 0.03, 1.0, 1.9, 0.02)
+    m.cyl('black', (5.0, 0, 1.45), (5.35, 0, 1.45), 0.32)
+    trigger(m, 0.2, 2.2, -0.05, 'polymer')
+    screws(m, [(-0.9, -1.6)], 0.57, 0.18)
+
+def deagle(m):
+    m.plate('steel', [(-2.4, 0.6), (7.2, 0.6), (7.2, 1.5), (6.0, 2.45), (-1.9, 2.45), (-2.4, 1.9)], -0.66, 0.66, 0.22)
+    m.plate('steel', [(-2.3, 0.65), (6.4, 0.65), (6.2, -0.2), (1.9, -0.25), (0.6, -0.5), (-1.6, -0.1)], -0.6, 0.6, 0.16)
+    m.plate('black', [(-1.7, 0.1), (0.8, 0.0), (0.0, -1.9), (-0.5, -4.0), (-2.9, -3.7), (-2.1, -1.8), (-2.5, 0.2)], -0.68, 0.68, 0.28)
+    m.box('gunmetal', 1.0, 6.4, -0.2, 0.2, 2.4, 2.65, 0.06)
+    m.cyl('black', (7.2, 0, 1.15), (7.5, 0, 1.15), 0.4)
+    trigger(m, 0.2, 2.3, -0.1, 'gunmetal')
+    m.cyl('black', (-2.3, 0, 1.9), (-2.8, 0, 2.4), 0.34)
+    for k in range(5):
+        for sd in (-1, 1):
+            m.box('gunmetal', -2.0 + k * 0.4, -1.8 + k * 0.4, sd * 0.66 - 0.03, sd * 0.66 + 0.03, 1.0, 2.1, 0.02)
+    screws(m, [(-0.9, -1.6), (0.8, 0.3)], 0.68, 0.2)
+
+def rocket_round(m, x):
+    m.cyl('fde', (x - 1.0, 0, 1.6), (x + 1.0, 0, 1.6), 0.9, 1.6)
+    m.cyl('fde', (x + 1.0, 0, 1.6), (x + 3.2, 0, 1.6), 1.6)
+    m.cyl('fde', (x + 3.2, 0, 1.6), (x + 6.4, 0, 1.6), 1.6, 0.35)
+    m.cyl('black', (x + 6.4, 0, 1.6), (x + 7.0, 0, 1.6), 0.3)
+
+def rpg(m):
+    m.cyl('fde', (-9.0, 0, 1.6), (12.0, 0, 1.6), 1.05, n=24)
+    m.cyl('wood', (-5.6, 0, 1.6), (-1.6, 0, 1.6), 1.3, n=24)
+    m.cyl('wood', (2.4, 0, 1.6), (5.4, 0, 1.6), 1.3, n=24)
+    m.cyl('black', (-13.6, 0, 1.6), (-9.0, 0, 1.6), 2.0, 1.05, n=24)
+    m.cyl('black', (11.4, 0, 1.6), (12.6, 0, 1.6), 1.2, n=24)
+    rocket_round(m, 12.4)
+    grip(m, -0.2, 'wood')
+    m.plate('wood', [(3.0, 0.5), (4.6, 0.5), (4.0, -2.6), (2.6, -2.4)], -0.5, 0.5, 0.24)
+    trigger(m, 0.8, 2.2, 0.5, 'gunmetal')
+    m.box('black', 0.4, 0.9, 0.7, 1.0, 2.4, 4.2, 0.08)
+    m.box('black', 7.4, 7.8, -0.1, 0.1, 2.5, 4.0, 0.04)
+
 # ---- attachments: separate models drawn with the gun's own transform
 IRONS = {'ar': (-2.6, 11.0, 3.6, 2.3), 'smg': (-2.5, 8.6, 3.5, 2.2), 'shotgun': (-2.0, 18.2, 3.0, 2.0),
-         'lmg': (-3.5, 16.5, 4.0, 2.6), 'pistol': (-1.7, 4.7, 2.85, 2.1), 'magnum': (-1.5, 8.0, 2.95, 2.1)}
+         'lmg': (-3.5, 16.5, 4.0, 2.6), 'pistol': (-1.7, 4.7, 2.85, 2.1), 'magnum': (-1.5, 8.0, 2.95, 2.1),
+         'ak': (-2.4, 14.9, 3.4, 2.15), 'fal': (-3.0, 13.0, 3.5, 2.3), 'uzi': (-2.6, 4.8, 3.2, 2.25), 'p90': (-5.4, 6.4, 3.4, 2.3),
+         'aa12': (-3.2, 12.0, 3.8, 2.5), 'rpd': (-3.2, 19.6, 3.4, 2.1), 'glock': (-1.6, 4.5, 2.9, 2.15), 'deagle': (-1.6, 6.4, 3.25, 2.5)}
 # where an optic sits: x, top of the gun there, height of the sight line above it
 OPTIC = {'ar': (0.0, 2.3, 1.9), 'smg': (0.6, 2.55, 1.75), 'shotgun': (0.0, 2.05, 1.8),
-         'lmg': (0.2, 2.72, 1.85), 'pistol': (0.3, 2.08, 0.95), 'magnum': (0.6, 2.28, 0.95)}
+         'lmg': (0.2, 2.72, 1.85), 'pistol': (0.3, 2.08, 0.95), 'magnum': (0.6, 2.28, 0.95),
+         'ak': (0.4, 2.15, 1.85), 'fal': (0.8, 2.34, 1.8), 'uzi': (0.4, 2.25, 1.8), 'p90': (5.2, 2.0, 1.7),
+         'aa12': (0.4, 2.6, 1.8), 'rpd': (0.4, 2.1, 1.85), 'deagle': (0.8, 2.65, 0.95)}
+
+# which parts each gun takes, and where extended magazines hang
+PARTS = {
+    'acog': ('ar', 'lmg', 'ak', 'fal', 'rpd'),
+    'sil': ('ar', 'smg', 'sniper', 'pistol', 'ak', 'fal', 'uzi', 'p90', 'dragunov', 'glock'),
+    'grip': ('shotgun', 'lmg', 'aa12', 'rpd'),
+}
+FOREGRIP = {'shotgun': (12.2, -0.6), 'lmg': (11.4, -0.5), 'aa12': (10.4, -0.6), 'rpd': (9.6, -0.35)}
+EXTMAG = {
+    'ak': ([(7.0, -6.9), (8.4, -5.8), (10.0, -7.4), (8.6, -8.6)], -0.55, 0.55),
+    'fal': ([(2.7, -4.2), (5.3, -4.0), (5.5, -6.0), (2.9, -6.2)], -0.62, 0.62),
+    'uzi': ([(-1.1, -6.5), (0.0, -6.6), (-0.3, -8.8), (-1.4, -8.7)], -0.46, 0.46),
+    'p90': ([(-6.2, 2.5), (3.4, 2.5), (3.2, 2.95), (-6.0, 2.95)], -0.6, 0.6),
+    'aa12': ([(1.6, -4.4), (5.6, -4.4), (5.0, -5.6), (2.2, -5.6)], -1.2, 1.2),
+    'dragunov': ([(3.0, -3.2), (5.5, -2.8), (6.2, -4.6), (3.7, -5.0)], -0.56, 0.56),
+    'barrett': ([(2.8, -4.4), (6.4, -4.2), (6.5, -6.0), (2.9, -6.2)], -0.76, 0.76),
+    'rpd': ([(1.2, -4.9), (5.2, -4.9), (4.6, -6.2), (1.8, -6.2)], -1.25, 1.25),
+    'glock': ([(-2.8, -5.6), (-0.9, -5.9), (-1.3, -7.8), (-3.2, -7.5)], -0.5, 0.5),
+}
 ACOG_UP = 1.7
 
 def red_dot(m, x, base, up):
@@ -986,7 +1213,7 @@ def extmag(m, gun):
         m.cyl('black', (16.9, 0, 0.3), (18.9, 0, 0.3), 0.47)
         m.cyl('steel', (18.8, 0, 0.3), (19.3, 0, 0.3), 0.56)
         return
-    profile, y0, y1 = {
+    profile, y0, y1 = EXTMAG[gun] if gun in EXTMAG else {
         'ar': ([(3.55, -5.75), (5.85, -5.05), (6.9, -7.3), (4.6, -8.0)], -0.55, 0.55),
         'smg': ([(3.7, -6.1), (5.35, -5.7), (6.3, -8.2), (4.7, -8.7)], -0.46, 0.46),
         'sniper': ([(1.75, -2.15), (4.5, -2.05), (4.75, -3.9), (2.0, -4.0)], -0.56, 0.56),
@@ -1010,15 +1237,15 @@ def attachments(name, tip, mz):
     if name in OPTIC:
         x, base, up = OPTIC[name]
         out['dot'] = lambda m: red_dot(m, x, base, up)
-        if name in ('ar', 'lmg'):
+        if name in PARTS['acog']:
             out['acog'] = lambda m: acog(m, x, base)
-    if name in ('ar', 'smg', 'sniper', 'pistol'):
-        out['sil'] = lambda m: silencer(m, tip, mz, 0.56 if name == 'pistol' else 0.72)
-    if name in ('shotgun', 'lmg'):
-        out['grip'] = lambda m: foregrip(m, 12.2 if name == 'shotgun' else 11.4, -0.6 if name == 'shotgun' else -0.5)
-    if name in ('ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol'):
+    if name in PARTS['sil']:
+        out['sil'] = lambda m: silencer(m, tip, mz, 0.56 if name in ('pistol', 'glock') else 0.72)
+    if name in FOREGRIP:
+        out['grip'] = lambda m: foregrip(m, *FOREGRIP[name])
+    if name not in ('knife', 'magnum', 'deagle', 'rpg'):
         out['ext'] = lambda m: extmag(m, name)
-    if name == 'ar':
+    if name in ('ar', 'ak'):
         out['gl'] = launcher
     return out
 
@@ -1032,7 +1259,19 @@ WEAPONS = [
     ('lmg', lmg, (-3.5, 4.0), 10, (13.5, -5.2, -7.2), (9.5, -0.4)),
     ('pistol', pistol, (-1.7, 2.85), 12, (14, -4.2, -5.0), None),
     ('magnum', magnum, (-1.5, 2.95), 12.5, (14, -4.2, -5.0), None),
+    ('ak', ak, (-2.4, 3.4), 11, (12.5, -4.6, -6.2), (8.6, 0.0)),
+    ('fal', fal, (-3.0, 3.5), 11, (13, -4.6, -6.4), (10.5, 0.1)),
+    ('uzi', uzi, (-2.6, 3.2), 10, (12, -4.4, -5.6), (4.0, -0.4)),
+    ('p90', p90, (-5.4, 3.4), 9, (12.5, -4.4, -5.6), (3.4, -0.9)),
+    ('aa12', aa12, (-3.2, 3.8), 11, (13.5, -5.0, -6.8), (10.0, -0.4)),
+    ('dragunov', dragunov, (-5.2, 3.6), 7, (13, -4.8, -6.4), (9.0, 0.0)),
+    ('barrett', barrett, (-6.0, 4.2), 7, (14, -5.4, -7.2), (8.0, -0.4)),
+    ('rpd', rpd, (-3.2, 3.4), 10, (13.5, -5.2, -7.0), (9.4, -0.3)),
+    ('glock', glock, (-1.6, 2.9), 12, (14, -4.2, -5.0), None),
+    ('deagle', deagle, (-1.6, 3.25), 13, (14.5, -4.2, -5.2), None),
+    ('rpg', rpg, (0.6, 4.1), 10, (11, -4.4, -6.0), (3.4, -0.2)),
 ]
+PISTOLS = {'pistol': -1.0, 'magnum': -1.9, 'glock': -1.0, 'deagle': -1.1}      # where the grip is
 CAMOS = ('woodland', 'desert', 'digital', 'redtiger', 'gold')
 CAMO_MATS = ('gunmetal', 'polymer', 'fde', 'wood', 'steel')
 
@@ -1079,7 +1318,8 @@ def aircraft():
     m.cyl('steel', (-6.5, 0, 7), (-2.5, 0, 7), 1.1)
     m.write('models/bomb.md3')
 
-ORDER = ['none', 'knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum', 'grenade']
+ORDER = ['none', 'knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum', 'grenade',
+         'ak', 'fal', 'uzi', 'p90', 'aa12', 'dragunov', 'barrett', 'rpd', 'glock', 'deagle', 'rpg']
 
 def weapons(src_header):
     data = {}
@@ -1089,8 +1329,8 @@ def weapons(src_header):
         tip = allp[:, 0].max()
         mz = allp[allp[:, 0] > tip - 0.3][:, 2].mean()
         view = Model(); fn(view)
-        if name in ('pistol', 'magnum'):
-            gx, slant = (-1.0, 0.32) if name == 'pistol' else (-1.9, 0.32)    # where the grip is
+        if name in PISTOLS:
+            gx, slant = PISTOLS[name], 0.32
             hand(view, (gx, 0, -1.6), 'right', slant=slant)
             hand(view, (gx - 0.1, 0.55, -2.55), 'left', slant=slant)
         elif name == 'knife':
@@ -1111,6 +1351,13 @@ def weapons(src_header):
                     skin = 'gold_shine'      # polished, not painted
                 lines = ['%s,textures/models/%s' % (mat, skin if mat in CAMO_MATS else mat) for mat in model.surf]
                 open(path('models/skins/%s_%s_%s.skin' % (name, camo, kind)), 'w').write('\n'.join(lines) + '\n')
+    r = Model()     # a rocket in flight, nose along +x
+    rocket_round(r, -2.0)
+    r.cyl('gunmetal', (-9.0, 0, 1.6), (-3.0, 0, 1.6), 0.6)
+    for sd in (-1, 1):
+        r.box('black', -9.0, -7.0, sd * 1.3 - 0.9, sd * 1.3 + 0.9, 1.5, 1.7, 0.04)
+        r.box('black', -9.0, -7.0, -0.1, 0.1, 1.6 + sd * 1.3 - 0.9, 1.6 + sd * 1.3 + 0.9, 0.04)
+    r.write('models/rocket.md3')
     g = Model()
     g.loft('nade', [((0, 0, z), (r, 0, 0), (0, r, 0)) for z, r in ((-1.9, 0.8), (-1.5, 1.45), (-0.6, 1.8), (0.5, 1.8), (1.5, 1.4), (2.0, 0.7))], 18)
     g.cyl('steel', (0, 0, 1.9), (0, 0, 2.8), 0.6)
@@ -1309,6 +1556,21 @@ def sounds():
     wav('fire_lmg', gunshot(0.32, 0.006, 2700, 0.052, 58, 0.090, 0.30, 0.30, 0.060))
     wav('fire_pistol', gunshot(0.22, 0.004, 4200, 0.028, 105, 0.040, 0.26, 0.22, 0.045), 0.8)
     wav('fire_magnum', gunshot(0.45, 0.007, 2900, 0.080, 62, 0.120, 0.40, 0.45))
+    wav('fire_ak', gunshot(0.36, 0.007, 2900, 0.055, 60, 0.095, 0.34, 0.34, 0.060))
+    wav('fire_fal', gunshot(0.46, 0.008, 3100, 0.075, 56, 0.115, 0.42, 0.48, 0.070))
+    wav('fire_uzi', gunshot(0.18, 0.003, 5200, 0.020, 100, 0.036, 0.20, 0.16, 0.035), 0.78)
+    wav('fire_p90', gunshot(0.19, 0.003, 5800, 0.022, 120, 0.030, 0.22, 0.18, 0.035), 0.78)
+    wav('fire_aa12', gunshot(0.42, 0.008, 2200, 0.080, 55, 0.120, 0.30, 0.30, 0.10))
+    wav('fire_dragunov', gunshot(0.55, 0.008, 3400, 0.095, 55, 0.140, 0.50, 0.60, 0.12))
+    wav('fire_barrett', gunshot(1.20, 0.012, 2200, 0.200, 34, 0.330, 0.65, 1.10, 0.70), 0.99)
+    wav('fire_rpd', gunshot(0.36, 0.007, 2400, 0.062, 52, 0.105, 0.34, 0.34, 0.065))
+    wav('fire_glock', gunshot(0.17, 0.003, 4600, 0.022, 120, 0.032, 0.22, 0.18, 0.030), 0.75)
+    wav('fire_deagle', gunshot(0.55, 0.008, 2700, 0.095, 55, 0.140, 0.45, 0.55))
+    n = secs(0.9)
+    wav('fire_rpg', band(noise1(n), 60, 2600) * env(n, 0.004, 0.16) * 3 + thump(n, 130, 40, 0.08, 0.14) * 2
+        + band(noise1(n), 2000, 7000) * env(n, 0.02, 0.3), 0.95)
+    n = secs(1.0); t = np.arange(n) / SR
+    wav('rocket', band(noise1(n), 150, 2200) * 2 + band(noise1(n), 2500, 6000) * 0.5 + np.sin(2 * math.pi * 90 * t) * 0.3, 0.6)
     wav('fire_knife', swoosh(0.3, 700, 5000, 0.11), 0.5)
     n = secs(1.25)
     wav('reload', ring(n, 0.07, (900, 1750, 2900), 0.02, 0.5) + swoosh(1.25, 300, 1800, 0.2)[:n] * 0.25
@@ -1337,17 +1599,18 @@ def sounds():
     wav('spawn', swoosh(0.5, 200, 1600, 0.2) + ring(n, 0.22, (640, 960), 0.09, 0.25), 0.35)
     wav('click', ring(secs(0.07), 0.001, (1300, 2100), 0.008, 0.5), 0.4)
     wav('beep', ring(secs(0.12), 0.002, (1760, 3520), 0.05, 0.1), 0.6)
-    n = secs(2.2)
-    boom = band(noise1(n), 30, 700) * env(n, 0.003, 0.32) * 5
-    boom += band(noise1(n), 800, 9000) * env(n, 0.0005, 0.045) * 2.5
-    boom += thump(n, 110, 24, 0.14, 0.45) * 3.0
-    boom = np.tanh(boom * 1.3)
-    for _ in range(90):                                    # falling debris
-        i = int(rng.integers(secs(0.15), secs(1.4)))
-        m = int(rng.integers(80, 500))
-        boom[i:i + m] += band(noise1(m), 700, 6000) * np.hanning(m) * rng.random() * 0.45 * math.exp(-i / SR / 0.6)
-    wav('explode', reverb(boom, 0.45, 0.65), 0.98)
-    for gun, k in (('ar', 1.0), ('smg', 1.2), ('sniper', 0.7), ('pistol', 1.35)):
+    n = secs(3.4)
+    boom = band(noise1(n), 25, 600) * env(n, 0.002, 0.55) * 7
+    boom += band(noise1(n), 700, 10000) * env(n, 0.0004, 0.07) * 4
+    boom += thump(n, 130, 20, 0.22, 0.75) * 5.0
+    boom = np.tanh(boom * 1.8)
+    for _ in range(150):                                   # falling debris
+        i = int(rng.integers(secs(0.2), secs(2.2)))
+        m = int(rng.integers(80, 600))
+        boom[i:i + m] += band(noise1(m), 600, 6000) * np.hanning(m) * rng.random() * 0.5 * math.exp(-i / SR / 0.9)
+    wav('explode', reverb(boom, 0.55, 1.1), 0.99)
+    for gun, k in (('ar', 1.0), ('smg', 1.2), ('sniper', 0.7), ('pistol', 1.35), ('ak', 0.9), ('fal', 0.85), ('uzi', 1.3),
+                   ('p90', 1.4), ('dragunov', 0.75), ('glock', 1.45)):
         n = secs(0.2)
         puff = band(noise1(n), 300, 3200 * k) * env(n, 0.001, 0.022) * 2 + ring(n, 0.012, (1500 * k, 2700 * k), 0.012, 0.35)
         wav('fire_%s_sil' % gun, puff + thump(n, 150 * k, 70, 0.02, 0.03), 0.42)
@@ -1403,7 +1666,7 @@ def scripts():
         s += pic('hud_' + h, 'gfx/hud/%s.tga' % h)
     for f in ('tracer', 'spark', 'flash', 'fire'):
         s += fx('fx_' + f, 'gfx/fx/%s.tga' % f, 'GL_ONE GL_ONE')
-    for f in ('smoke', 'blood', 'shadow'):
+    for f in ('smoke', 'blood', 'shadow', 'snow'):
         s += fx('fx_' + f, 'gfx/fx/%s.tga' % f, 'blend')
     for f in ('hole', 'scorch'):
         s += fx('fx_' + f, 'gfx/fx/%s.tga' % f, 'blend', 'rgbGen exactVertex\n\t\talphaGen vertex', '\tpolygonOffset\n')
@@ -1418,6 +1681,7 @@ def scripts():
           '\t\tblendfunc GL_ONE GL_ONE\n\t\trgbGen identityLighting\n\t}\n}\n')
     s += 'thermal\n{\n\t{\n\t\tmap $whiteimage\n\t\trgbGen const ( 0.95 0.95 0.95 )\n\t}\n}\n'
     s += 'textures/hl/sky\n{\n\tsurfaceparm sky\n\tsurfaceparm noimpact\n\tsurfaceparm nomarks\n\tsurfaceparm nolightmap\n\tskyparms env/hl 1024 -\n}\n'
+    s += 'textures/hl/snowsky\n{\n\tsurfaceparm sky\n\tsurfaceparm noimpact\n\tsurfaceparm nomarks\n\tsurfaceparm nolightmap\n\tskyparms env/hlsnow 1024 -\n}\n'
     open(path('scripts/hardline.shader'), 'w').write(s)
 
 def build(root, header):

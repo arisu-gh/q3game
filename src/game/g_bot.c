@@ -315,9 +315,9 @@ void G_BotThink( gentity_t *ent ) {
 	// ---- weapon choice ----
 	cmd->weapon = ps->stats[STAT_PRIMARY];
 	reserve = ps->stats[STAT_RESERVE_PRI];
-	if ( !ps->ammo[cmd->weapon] && ( fighting || !reserve ) ) {
+	if ( !*BG_Clip( ps, cmd->weapon ) && ( fighting || !reserve ) ) {
 		cmd->weapon = ps->stats[STAT_SECONDARY];
-		if ( !ps->ammo[cmd->weapon] && !ps->stats[STAT_RESERVE_SEC] ) {
+		if ( !*BG_Clip( ps, cmd->weapon ) && !ps->stats[STAT_RESERVE_SEC] ) {
 			cmd->weapon = WP_KNIFE;
 		}
 	}
@@ -329,8 +329,8 @@ void G_BotThink( gentity_t *ent ) {
 		float	dx = objective[0] - ps->origin[0], dy = objective[1] - ps->origin[1];
 		float	away = sqrt( dx * dx + dy * dy );
 
-		// planting and defusing need to be close; guarding does not
-		arrived = away < ( objFlags & SNDBOT_USE ? 48 : 220 ) && fabs( objective[2] - ps->origin[2] ) < 72;
+		// planting, defusing and picking the bomb up need to be close; guarding does not
+		arrived = away < ( objFlags & ( SNDBOT_USE | SNDBOT_URGENT ) ? 48 : 220 ) && fabs( objective[2] - ps->origin[2] ) < 72;
 		if ( !arrived ) {
 			goalNode = NearestNode( objective );
 			if ( bs->pathPos >= bs->pathLen || level.time > bs->nextPath || bs->path[bs->pathLen - 1] != goalNode ) {
@@ -428,7 +428,8 @@ void G_BotThink( gentity_t *ent ) {
 				if ( dist < 80 ) {
 					cmd->buttons |= BUTTON_ATTACK;
 				}
-			} else if ( ps->weapon != WP_SNIPER || ps->stats[STAT_ADS] >= 950 ) {
+			} else if ( ( !( w->flags & WF_SCOPE ) || ps->stats[STAT_ADS] >= 950 )
+				&& ( !( w->flags & WF_ROCKET ) || dist > 220 ) ) {		// no rockets at their own feet
 				if ( w->automatic ) {
 					if ( level.time > bs->burstUntil + 250 ) {
 						bs->burstUntil = level.time + 250 + rand() % ( dist < 500 ? 900 : 300 );
@@ -442,7 +443,7 @@ void G_BotThink( gentity_t *ent ) {
 				}
 			}
 		}
-		if ( ps->weapon > WP_KNIFE && ( dist > 450 || ps->weapon == WP_SNIPER ) && !( ps->weapon == WP_SHOTGUN ) ) {
+		if ( ps->weapon > WP_KNIFE && ( dist > 450 || ( w->flags & WF_SCOPE ) ) && w->category != CAT_SHOTGUN ) {
 			cmd->buttons |= BUTTON_ADS;
 		}
 		if ( level.time > bs->strafeUntil ) {
@@ -459,7 +460,7 @@ void G_BotThink( gentity_t *ent ) {
 		if ( dist < 70 && !( cl->oldButtons & BUTTON_MELEE ) && rand() % 4 < skill ) {
 			cmd->buttons |= BUTTON_MELEE;
 		}
-	} else if ( ps->weapon > WP_KNIFE && ps->ammo[ps->weapon] < w->mag / 2 ) {
+	} else if ( ps->weapon > WP_KNIFE && *BG_Clip( ps, ps->weapon ) < w->mag / 2 ) {
 		cmd->buttons |= BUTTON_RELOAD;
 	}
 
@@ -473,7 +474,7 @@ void G_BotThink( gentity_t *ent ) {
 	}
 	if ( fighting ) {
 		// hold ground at the weapon's preferred range and strafe
-		len = ps->weapon == WP_SHOTGUN || ps->weapon == WP_KNIFE ? 40 : ps->weapon == WP_SNIPER ? 1600 : 450;
+		len = w->category == CAT_SHOTGUN || ps->weapon == WP_KNIFE ? 40 : ( w->flags & WF_SCOPE ) ? 1600 : 450;
 		if ( dist < len ) {
 			fwd = dist < len * 0.4f && ps->weapon != WP_KNIFE ? -0.6f : 0;
 			side = 0;
@@ -489,7 +490,7 @@ void G_BotThink( gentity_t *ent ) {
 	if ( trap_Cvar_VariableIntegerValue( "hl_botdebug" ) && level.framenum % 100 == ent - g_entities ) {
 		G_Printf( "bot %i obj %i %i %i pos %i %i %i tgt %i fight %i path %i/%i fwd %i side %i weap %i ammo %i hp %i\n", (int)( ent - g_entities ), obj ? (int)objective[0] : 0, obj ? (int)objective[1] : 0, obj ? objFlags : -1,
 			(int)ps->origin[0], (int)ps->origin[1], (int)ps->origin[2], bs->target, fighting, bs->pathPos, bs->pathLen,
-			cmd->forwardmove, cmd->rightmove, ps->weapon, ps->ammo[ps->weapon], ps->stats[STAT_HEALTH] );
+			cmd->forwardmove, cmd->rightmove, ps->weapon, *BG_Clip( ps, ps->weapon ), ps->stats[STAT_HEALTH] );
 	}
 
 	// ---- unstick ----

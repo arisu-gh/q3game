@@ -7,7 +7,7 @@
 #define BOMB_MSEC		45000
 #define OVER_MSEC		6000
 #define JOIN_GRACE		10000	// late joiners still spawn this long into a round
-#define SITE_RADIUS		104
+#define SITE_HALF		104			// square, a little larger than the painted outline
 #define DEFUSE_RADIUS	72
 
 vmCvar_t	g_sndRounds, g_sndTime, g_sndSwap;
@@ -122,8 +122,8 @@ static void GiveBomb( void ) {
 		return;
 	}
 	n = list[rand() % count];
-	// half the time a person gets it
-	if ( humans && ( rand() & 1 ) ) {
+	// a person on the attacking side always gets it
+	if ( humans ) {
 		for ( i = 0 ; i < count ; i++ ) {
 			if ( !g_clients[list[i]].isBot ) {
 				n = list[i];
@@ -215,7 +215,7 @@ static void Use( int i ) {
 		for ( k = 0 ; k < 2 ; k++ ) {
 			dx = cl->ps.origin[0] - level.siteOrigin[k][0];
 			dy = cl->ps.origin[1] - level.siteOrigin[k][1];
-			if ( dx * dx + dy * dy < SITE_RADIUS * SITE_RADIUS && fabs( cl->ps.origin[2] - level.siteOrigin[k][2] ) < 64 ) {
+			if ( fabs( dx ) < SITE_HALF && fabs( dy ) < SITE_HALF && fabs( cl->ps.origin[2] - level.siteOrigin[k][2] ) < 64 ) {
 				site = k;
 				msec = PLANT_MSEC;
 			}

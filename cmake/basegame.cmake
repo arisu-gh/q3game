@@ -20,6 +20,7 @@ set(HL_OUT ${CMAKE_BINARY_DIR}/$<CONFIG>/${BASEGAME})
 add_custom_target(hardline_data ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory ${HL_OUT}
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/config/default.cfg ${HL_STAGE}/default.cfg
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DCFG=${HL_STAGE}/default.cfg -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
     COMMAND ${CMAKE_COMMAND} -E chdir ${HL_STAGE} ${CMAKE_COMMAND} -E tar cf ${HL_OUT}/hardline-code.pk3 --format=zip vm default.cfg
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/data/hardline-data.pk3 ${HL_OUT}/hardline-data.pk3
     VERBATIM)

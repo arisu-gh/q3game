@@ -5,10 +5,13 @@ enum { ATT_NONE, ATT_REDDOT, ATT_SILENCER, ATT_GRIP, ATT_EXTMAG, ATT_ACOG, ATT_L
 #define NUM_CAMOS		6		// 0 is the bare gun
 #define CAMO_GOLD		5
 #define FIRST_GUN		WP_AR
-#define LAST_GUN		WP_MAGNUM
+#define LAST_GUN		( WP_NUM_WEAPONS - 1 )	// skip WP_GRENADE with IS_GUN
 #define CHALLENGE_XP	250
 
 // ps->ammo[] slots past the weapons carry the rest of the loadout state
+#define HL_CLIP_PRI		0
+#define HL_CLIP_SEC		1
+#define HL_CLIP_NONE	2		// always empty
 #define HL_ATT_PRI		10
 #define HL_ATT_SEC		11
 #define HL_CAMOS		12		// primary | secondary << 8

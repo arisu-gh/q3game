@@ -143,9 +143,12 @@ typedef struct {
 	qhandle_t	att[WP_NUM_WEAPONS][NUM_ATTACHMENTS];	// [0] is the iron sights
 	qhandle_t	skin[WP_NUM_WEAPONS][NUM_CAMOS][2];		// third person, first person
 	qhandle_t	jet, heli, rotor, thermal;
+	qhandle_t	rocket;
+	sfxHandle_t	rocketLoop;
 	sfxHandle_t	silenced[WP_NUM_WEAPONS], thunk, heliLoop, jetPass, siren, nuke, ship[NUM_SHIP_GUNS];
 	qhandle_t	bandRed, bandBlue;
 	qhandle_t	tracer, spark, smoke, flash, blood, fire, hole, scorch, shadow, dot, vignette, scope, arrow, hitmark;
+	qhandle_t		snow;
 	sfxHandle_t	fire_s[WP_NUM_WEAPONS];
 	sfxHandle_t	reload, empty, raise, step[4], jump, land, pain, death, hit, kill, explode, bounce, throw_s, melee, impact, spawn, beep;
 } media_t;
@@ -156,7 +159,7 @@ extern centity_t	cg_entities[MAX_GENTITIES];
 extern media_t		media;
 extern vmCvar_t		cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D;
 extern vmCvar_t		cg_killcam, cg_xp, cg_prestige;
-extern vmCvar_t		cg_progress[LAST_GUN - FIRST_GUN + 1];
+extern vmCvar_t		cg_progress[WP_NUM_WEAPONS];
 
 const char	*CG_ConfigString( int index );
 void		CG_Printf( const char *fmt, ... );

@@ -5,6 +5,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build number is the commit count
       - name: Install SDL2
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -23,6 +25,8 @@ jobs:
       # the QVM compiler and game configs expect LF line endings
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build number is the commit count
       # SDL2 ships in the repository for Windows
       - run: cmake -S . -B build -A x64
       - run: cmake --build build --config Release --parallel

@@ -7,6 +7,7 @@ import math, os, struct
 import numpy as np
 
 SKY = 'textures/hl/sky'
+SNOWSKY = 'textures/hl/snowsky'
 SUN = np.array((0.45, 0.3, 0.84)); SUN = SUN / np.linalg.norm(SUN)
 SUN_COL = np.array((1.00, 0.92, 0.78)) * 0.95
 SKY_COL = np.array((0.56, 0.63, 0.76)) * 1.02
@@ -20,7 +21,7 @@ class Box:
         self.mx = np.array((max(x0, x1), max(y0, y1), max(z0, z1)), float)
         self.tex = tex
         self.clip = clip          # invisible player blocker
-        self.sky = tex == SKY
+        self.sky = tex in (SKY, SNOWSKY)
         self.detail = detail      # seen but not collided with: trim, ribs, frames
 
 class Map:
@@ -28,6 +29,7 @@ class Map:
         self.name, self.hx, self.hy = name, half_x, half_y
         self.boxes, self.spawns, self.lights = [], [], []
         self.sites, self.sides = [], {'attack': [], 'defend': []}     # Search and Destroy
+        self.skytex, self.screened = SKY, False
         self.luxel, self.spacing = 4.0, 112      # big maps use coarser lightmaps and bot graphs
         self.box(-half_x, -half_y, -32, half_x, half_y, 0, floor_tex)
 
@@ -59,8 +61,28 @@ class Map:
         for i in range(count):
             self.sides[name].append((x, y0 + i * step, 25, angle))
 
+    def sightlines(self):
+        """how many attack/defend spawn pairs can see each other (eye to feet, chest or head)"""
+        solid = [b for b in self.boxes if not b.detail and not b.sky and not b.clip]
+        mn = np.array([b.mn for b in solid], float); mx = np.array([b.mx for b in solid], float)
+        seen = 0
+        for a in self.sides['attack']:
+            for d in self.sides['defend']:
+                eye = np.array((a[0], a[1], a[2] + 26), float)
+                for dz in (-20, 0, 26):
+                    ray = np.array((d[0], d[1], d[2] + dz), float) - eye
+                    ray[ray == 0] = 1e-9
+                    t0 = (mn - eye) / ray; t1 = (mx - eye) / ray
+                    enter = np.minimum(t0, t1).max(1); leave = np.maximum(t0, t1).min(1)
+                    if not np.any((enter <= leave) & (leave > 0) & (enter < 1)):
+                        seen += 1
+                        break
+        return seen
+
     def check(self):
         """nothing may sit inside a spawn or a bomb site"""
+        if self.screened and self.sightlines():
+            raise ValueError('%s: the team spawns can see each other' % self.name)
         solid = [b for b in self.boxes if not b.detail and not b.sky]
         points = [(s, 17) for s in self.spawns] + [(s, 17) for l in self.sides.values() for s in l] + [(s, 48) for s in self.sites]
         for p, r in points:
@@ -92,7 +114,7 @@ class Map:
         for b in ((-hx - t, -hy - t, wall_h, hx + t, -hy, 768), (-hx - t, hy, wall_h, hx + t, hy + t, 768),
                   (-hx - t, -hy, wall_h, -hx, hy, 768), (hx, -hy, wall_h, hx + t, hy, 768),
                   (-hx - t, -hy - t, 768, hx + t, hy + t, 800)):
-            self.box(*b, SKY)
+            self.box(*b, self.skytex)
 
 # -------------------------------------------------------------------- lighting
 class Tracer:
@@ -269,7 +291,15 @@ def build_nav(m, spacing=112):
 
 # -------------------------------------------------------------------- BSP
 def compile_map(m, outpath):
-    global LUXEL
+    global LUXEL, SUN_COL, SKY_COL, BOUNCE
+    if m.skytex == SNOWSKY:
+        SUN_COL = np.array((0.80, 0.84, 0.95)) * 0.5
+        SKY_COL = np.array((0.66, 0.72, 0.84)) * 1.02
+        BOUNCE = np.array((0.30, 0.32, 0.36))
+    else:
+        SUN_COL = np.array((1.00, 0.92, 0.78)) * 0.95
+        SKY_COL = np.array((0.56, 0.63, 0.76)) * 1.02
+        BOUNCE = np.array((0.24, 0.21, 0.18))
     LUXEL = m.luxel
     m.check()
     boxes = m.boxes
@@ -284,7 +314,7 @@ def compile_map(m, outpath):
         if b.clip:
             return shader('textures/common/clip', 0x80 | 0x20 | 0x10, 0x10000)
         if b.sky:
-            return shader(SKY, 0x4 | 0x10 | 0x20 | 0x400, 1)
+            return shader(b.tex, 0x4 | 0x10 | 0x20 | 0x400, 1)
         return shader(b.tex, 0x1000 if b.tex.endswith(('metal', 'container_red', 'container_blue', 'container_green', 'container_grey', 'container_yellow')) else 0, 1)
 
     planes, plane_ix = [], {}
@@ -340,7 +370,7 @@ def compile_map(m, outpath):
             lmst = [((lx + 0.5) / PAGE, (ly + 0.5) / PAGE), ((lx + w - 0.5) / PAGE, (ly + 0.5) / PAGE),
                     ((lx + w - 0.5) / PAGE, (ly + h - 0.5) / PAGE), ((lx + 0.5) / PAGE, (ly + h - 0.5) / PAGE)]
         for k, p in enumerate(corners):
-            rep = 256.0 if b.tex.endswith(('asphalt', 'dirt', 'grass')) else 128.0
+            rep = 256.0 if b.tex.endswith(('asphalt', 'dirt', 'grass', 'snow')) else 128.0
             flip = s if ax == 0 else -s      # keep lettering readable from outside
             st = (flip * p[u] / rep, -p[v] / rep) if ax < 2 else (p[0] / rep, -p[1] / rep)
             verts.append(struct.pack('<3f2f2f3f4B', *p, *st, *lmst[k], *normal, 255, 255, 255, 255))
@@ -539,23 +569,23 @@ def depot():
     container(m, 330, 330, 'y', 'green')
     container(m, -560, -20, 'y', 'blue')
     container(m, -360, -420, 'x', 'yellow')
-    container(m, -900, 250, 'y', 'grey')
     container(m, -860, -360, 'x', 'green')
     container(m, 90, -640, 'x', 'red')
     container(m, -560, -660, 'y', 'grey')
     container(m, -560, -660, 'y', 'red', 112)
     container(m, 620, -520, 'x', 'blue')
-    container(m, 1010, 110, 'x', 'yellow')
     container(m, -150, 760, 'x', 'grey')
+    # a wall of containers across the front of each spawn: leave by either flank
+    for y, color in ((-384, 'red'), (-128, 'yellow'), (128, 'blue'), (384, 'green')):
+        container(m, 1000, y, 'y', color)
     # climbable stacks and low cover
     for c in ((-360, 368, 40), (-262, -340, 40), (-304, -356, 24), (480, -640, 48), (-720, 360, 40),
-              (-1040, -80, 48), (-1040, -30, 40), (-330, 210, 40), (760, 620, 48), (806, 620, 32),
+              (-330, 210, 40), (760, 620, 48), (806, 620, 32),
               (300, 700, 40), (-640, 720, 48), (-592, 724, 32)):
         crate(m, c[0], c[1], c[2])
     for b in ((-800, -140, -760, 20), (-310, -70, -270, 90), (-120, 230, 40, 262), (500, 130, 532, 290),
               (-1000, 560, -860, 592), (120, -350, 280, -318)):
         m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
-    m.box(-1090, 130, 0, -1060, 280, 96, 'brick', True)
     m.box(-430, 640, 0, -398, 840, 96, 'brick', True)
     # corner catwalk with stairs
     m.box(-1280, 700, 112, -900, 960, 128, 'metal', True)
@@ -571,6 +601,7 @@ def depot():
     m.spawn(-700, -860, 60); m.spawn(-250, 880, -60)
     m.site(900, 560); m.site(800, -640)
     m.side('attack', -1200, -360, 0); m.side('defend', 1200, -360, 180)
+    m.screened = True
     return m
 
 def house(m, x0, y0, x1, y1, tex, doors, h=128, mirror=True):
@@ -739,21 +770,103 @@ def township():
                         (1300, 60, 'blue'), (2000, 210, 'white')):
         car(m, x, y, color)
     container(m, 0, 60, 'x', 'grey')
+    # road blocks across both ends of the street, so the teams cannot shoot spawn to spawn
+    for y, color in ((-384, 'grey'), (-128, 'red'), (128, 'grey'), (384, 'blue')):
+        container(m, 2240, y, 'y', color)
     for b in ((-1480, 120, -1340, 152), (380, -30, 412, 110), (1650, -180, 1682, -40)):
         m.box(b[0], b[1], 0, b[2], b[3], 40, 'sandbag', True)
     for x, y, a in ((-2500, 1400, -45), (-2500, 800, 0), (-2500, 150, 0), (-1500, 1250, 0), (-700, 1200, -90),
-                    (100, 1400, -90), (900, 1300, -90), (2450, 1350, -135), (2500, 700, 180), (-2250, 460, 0),
+                    (100, 1400, -90), (900, 1300, -90), (2450, 1350, -135), (2500, 700, 180), (-2400, 460, 0),
                     (-1290, 480, -90), (430, 480, -90)):
         m.spawn(x, y, a)
     m.site(1290, 1200); m.site(1290, -1200)
     m.side('attack', -2470, -360, 0); m.side('defend', 2450, -360, 180)
     dress(m)
+    m.screened = True
     return m
+
+def wheels(m, x, y):
+    """a two axle bogie each side of the track, roughly round"""
+    for wx in (x - 22, x + 22):
+        for ya, yb in ((y - 62, y - 52), (y + 52, y + 62)):
+            m.deco(wx - 15, ya, 4, wx + 15, yb, 22, 'black')
+            m.deco(wx - 9, ya, 0, wx + 9, yb, 26, 'black')
+            m.deco(wx - 3, ya - 1, 10, wx + 3, yb + 1, 16, 'metal')
+
+def mirrored(fn):
+    """run a piece of scenery twice, the second time rotated half a turn"""
+    def run(m, x, y, *a):
+        fn(m, x, y, *a)
+        fn(m, -x, -y, *a)
+    return run
+
+def across(m, fn, x, y, *a):
+    """build something that runs along x, then turn it a quarter turn so it runs along y at (x, y)"""
+    start = len(m.boxes)
+    fn(m, y, -x, *a)
+    for b in m.boxes[start:]:
+        x0, y0, z0 = b.mn; x1, y1, z1 = b.mx
+        b.mn = np.array((-y1, x0, z0)); b.mx = np.array((-y0, x1, z1))
+
+@mirrored
+def bogies(m, x, y):
+    wheels(m, x - 90, y); wheels(m, x + 90, y)
+    for ex in (x - 152, x + 140):       # couplers
+        m.deco(ex, y - 7, 12, ex + 12, y + 7, 20, 'black')
 
 def boxcar(m, x, y, color):
     """a container on a flat wagon: low enough underneath to block sight, tall enough to hide behind"""
-    m.box(x - 140, y - 56, 0, x + 140, y + 56, 24, 'metal', True)
+    m.box(x - 140, y - 56, 0, x + 140, y + 56, 24, 'black', True)
     container(m, x, y, 'x', color, 24)
+    bogies(m, x, y)
+
+@mirrored
+def engine(m, x, y):
+    """a diesel locomotive, cab toward +x; about 560 long"""
+    # frame and fuel tank
+    m.box(x - 280, y - 58, 0, x + 280, y + 58, 34, 'black')
+    m.deco(x - 282, y - 60, 30, x + 282, y + 60, 38, 'hazard')
+    # long hood, cab and short nose
+    m.box(x - 262, y - 42, 34, x + 120, y + 42, 124, 'container_red')
+    m.box(x + 120, y - 56, 34, x + 214, y + 56, 152, 'container_red')
+    m.box(x + 214, y - 40, 34, x + 268, y + 40, 92, 'container_red')
+    m.deco(x + 116, y - 60, 152, x + 220, y + 60, 160, 'black')
+    for sy in (y - 57, y + 55):
+        for wx in (x + 132, x + 174):
+            m.deco(wx, sy, 104, wx + 32, sy + 2, 138, 'glass')
+    for wy in (y - 44, y + 8):          # windscreen and headlight
+        m.deco(x + 213, wy, 108, x + 216, wy + 36, 140, 'glass')
+    m.deco(x + 267, y - 12, 70, x + 271, y + 12, 84, 'whitewood')
+    # grilles, exhaust, fans and handrails along the hood
+    for gx in range(x - 240, x + 90, 44):
+        m.deco(gx, y - 44, 56, gx + 30, y + 44, 106, 'metal')
+    for fx in (x - 210, x - 150):
+        m.deco(fx, y - 24, 124, fx + 44, y + 24, 132, 'black')
+    m.deco(x - 30, y - 14, 124, x + 6, y + 14, 150, 'black')
+    for sy in (y - 58, y + 56):
+        m.deco(x - 270, sy, 76, x + 116, sy + 3, 80, 'metal')
+        for px in range(x - 270, x + 116, 64):
+            m.deco(px, sy, 34, px + 3, sy + 3, 78, 'metal')
+    wheels(m, x - 190, y); wheels(m, x - 130, y); wheels(m, x + 110, y); wheels(m, x + 170, y)
+    # plough
+    for i, (a, z) in enumerate(((280, 10), (292, 4))):
+        m.deco(x + a, y - 56 + i * 12, 0, x + a + 14, y + 56 - i * 12, z + 16, 'black')
+    m.deco(x - 262, y - 44, 124, x + 120, y + 44, 127, 'snow')
+    m.deco(x + 116, y - 60, 160, x + 220, y + 60, 164, 'snow')
+
+def snowfall(m):
+    """settled snow on everything with a flat top"""
+    for b in list(m.boxes):
+        t = b.tex.rsplit('/', 1)[-1]
+        size = b.mx - b.mn
+        if b.clip or b.sky or abs(b.mn[0]) >= m.hx or abs(b.mn[1]) >= m.hy or b.detail:
+            continue
+        if b.mx[2] < 20 or b.mx[2] > 260 or min(size[0], size[1]) < 14:
+            continue
+        if t.startswith('container_') and b.mx[2] not in (136, 112):
+            continue
+        if t.startswith('container_') or t in ('crate', 'sandbag', 'roof', 'brick', 'plaster', 'concrete'):
+            m.deco(b.mn[0] + 1, b.mn[1] + 1, b.mx[2] + 0.5, b.mx[0] - 1, b.mx[1] - 1, b.mx[2] + 5, 'snow')
 
 def warehouse(m, x0, y0, x1, y1, tex):
     """an open shed: wide doors front and back, pillars and a roof"""
@@ -769,20 +882,26 @@ def warehouse(m, x0, y0, x1, y1, tex):
     m.box(x0, y0, 192, x1, y1, 208, 'roof', True)
 
 def railyard():
-    """freight trains in long lanes, warehouses either side and a footbridge over the middle"""
-    m = Map('railyard', 2800, 1600, 'dirt')
+    """freight trains standing across the yard, warehouses either side and a footbridge over the middle"""
+    m = Map('railyard', 2800, 1600, 'snow')
     m.luxel, m.spacing = 8.0, 144
+    m.skytex = SNOWSKY
     m.enclose('concrete')
-    for y in (-640, -220, 220, 640):
-        for dy in (-40, 32):
-            m.deco(-2800, y + dy, 0, 2800, y + dy + 8, 4, 'metal')
-        for x in range(-2760, 2760, 96):
-            m.deco(x, y - 60, 0, x + 24, y + 60, 2, 'trim')
-    # trains (north two tracks; the south two are their mirror image)
-    for x, y, color in ((-1900, 220, 'red'), (-1610, 220, 'grey'), (-700, 220, 'blue'), (480, 220, 'green'),
-                        (770, 220, 'yellow'), (1900, 220, 'grey'), (-1200, 640, 'yellow'), (-200, 640, 'red'),
-                        (90, 640, 'grey'), (1250, 640, 'blue'), (2150, 640, 'red')):
-        boxcar(m, x, y, color)
+    for x in (-2200, -1250, -420, 420, 1250, 2200):
+        for dx in (-40, 32):
+            m.deco(x + dx, -1600, 0, x + dx + 8, 1600, 4, 'metal')
+        for y in range(-1560, 1560, 96):
+            m.deco(x - 60, y, 0, x + 60, y + 24, 2, 'trim')
+    # each pair of calls also places the mirror image on the other side of the yard.
+    # a coupled train in front of each spawn: no gaps, go round the ends
+    for y, color in ((-420, 'red'), (-140, 'grey'), (140, 'blue'), (420, 'yellow')):
+        across(m, boxcar, 2200, y, color)
+    for y in (-280, 0, 280):
+        m.box(2144, y - 14, 24, 2256, y + 14, 136, 'black', True)       # gangways
+    for x, y, color in ((1250, -760, 'green'), (1250, -230, 'yellow'),
+                        (420, -620, 'red'), (420, 140, 'grey'), (420, 660, 'blue')):
+        across(m, boxcar, x, y, color)
+    across(m, engine, 1250, 480)
     warehouse(m, -1750, 940, -750, 1460, 'brick')
     warehouse(m, 250, 1000, 1050, 1500, 'plaster')
     for c in ((-1500, 1100, 64), (-1436, 1100, 40), (-1000, 1300, 64), (500, 1150, 64), (820, 1350, 48),
@@ -810,8 +929,10 @@ def railyard():
                     (100, 1450, -90), (1450, 1500, -90), (2400, 1500, -90), (2700, 850, 180), (-1250, 1200, -90),
                     (600, 1300, -90), (-900, 430, 0)):
         m.spawn(x, y, a)
+    snowfall(m)
     m.site(1500, 840); m.site(1500, -840)
     m.side('attack', -2660, -360, 0); m.side('defend', 2650, -360, 180)
+    m.screened = True
     return m
 
 def build(root):

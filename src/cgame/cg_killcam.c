@@ -262,7 +262,7 @@ static void Shots( int from, int to, int killer ) {
 		}
 		for ( j = 0 ; j < f->count ; j++ ) {
 			p = &f->p[j];
-			if ( !p->fired || p->weapon <= 0 || p->weapon >= WP_GRENADE ) {
+			if ( !p->fired || !IS_HELD( p->weapon ) ) {
 				continue;
 			}
 			sfx = p->att == ATT_SILENCER ? media.silenced[p->weapon] : media.fire_s[p->weapon];
@@ -300,7 +300,7 @@ static void KillerWeapon( int w, int att, int camo ) {
 	const float			*sight;
 	int					i;
 
-	if ( w <= 0 || w >= WP_GRENADE || ( w == WP_SNIPER && ads > 0.9f ) ) {
+	if ( !IS_HELD( w ) || ( ( bg_weapons[w].flags & WF_SCOPE ) && ads > 0.9f ) ) {
 		return;
 	}
 	wd = &weaponData[w];
@@ -400,7 +400,7 @@ void CG_DrawKillcam( void ) {
 
 	base = cg_fov.value < 60 ? 60 : cg_fov.value > 110 ? 110 : cg_fov.value;
 	fov = base;
-	if ( w > 0 && w < WP_GRENADE ) {
+	if ( IS_HELD( w ) ) {
 		fov = base + ( bg_weapons[w].adsFov * base / 90.0f - base ) * ads;
 	}
 	x = 320 / tan( fov * M_PI / 360 );

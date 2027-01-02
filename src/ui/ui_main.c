@@ -20,6 +20,9 @@ void trap_R_DrawStretchPic( float x, float y, float w, float h, float s1, float 
 sfxHandle_t trap_S_RegisterSound( const char *sample, qboolean compressed );
 void trap_S_StartLocalSound( sfxHandle_t sfx, int channel );
 void trap_Key_ClearStates( void );
+void trap_Key_KeynumToStringBuf( int keynum, char *buf, int buflen );
+void trap_Key_GetBindingBuf( int keynum, char *buf, int buflen );
+void trap_Key_SetBinding( int keynum, const char *binding );
 int trap_Key_GetCatcher( void );
 void trap_Key_SetCatcher( int catcher );
 void trap_GetGlconfig( glconfig_t *glconfig );
@@ -44,18 +47,20 @@ static glconfig_t	glconfig;
 static sfxHandle_t	sClick;
 static const char	*hint;				// bottom bar text for whatever is hovered
 static int			confirmPrestige;
+static int			capture = -1;		// the control waiting for a new key
 
 static int			mode, mapIndex, bots = 7, skill = 2, limit = 30, minutes = 10;
 static const char	*maps[] = { "depot", "outpost", "township", "railyard" };
 static const char	*mapTitles[] = { "Depot", "Outpost", "Township", "Railyard" };
-static const char	*mapBlurbs[] = { "Shipping yard. Tight lanes, long centre sightline.", "Walled compound. Buildings, rooftop cover, open courtyard.",
-	"Large. A suburban street: houses both sides, back yards to flank through.", "Large. Freight trains in long lanes, warehouses and sniper perches." };
+static const char	*mapBlurbs[] = { "Shipping yard. Tight lanes around a loading platform.", "Walled compound. Buildings, rooftop cover, open courtyard.",
+	"Large. A suburban street: houses both sides, back yards to flank through.", "Large. A snowbound rail yard: trains across the tracks and warehouses." };
 #define NUM_MAPS 4
 
 static void UI_Init( void );
 static void UI_KeyEvent( int key, int down );
 static void UI_Refresh( int time );
 static void SetMenu( int m );
+static void KeyLabels( void );
 static qboolean UI_ConsoleCommand( void );
 static void DrawConnect( void );
 
@@ -169,6 +174,7 @@ static void UI_Init( void ) {
 	trap_Cvar_Register( &v, "cg_adsSensitivity", "1.0", CVAR_ARCHIVE );
 	trap_Cvar_Register( &v, "hl_loadout", bg_classDefaults[0], CVAR_USERINFO | CVAR_ARCHIVE );
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
+		if ( !IS_GUN( i ) ) continue;
 		trap_Cvar_Register( &v, va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
 	}
 	// saved configs from before killstreaks need the new keys
@@ -181,9 +187,191 @@ static void UI_Init( void ) {
 		PadBinds( 0 );
 	}
 	Q_strncpyz( address, "127.0.0.1", sizeof( address ) );
+	trap_Cvar_Set( "ui_bindCapture", "0" );
+	KeyLabels();
+}
+
+static int	controlsTab;
+
+typedef struct {
+	const char	*label, *command;
+	int			key1, key2;		// defaults
+} control_t;
+
+static const control_t keyControls[] = {
+	{ "Forward", "+forward", 'w', 0 }, { "Back", "+back", 's', 0 },
+	{ "Strafe left", "+moveleft", 'a', 0 }, { "Strafe right", "+moveright", 'd', 0 },
+	{ "Sprint", "+button8", K_SHIFT, 0 }, { "Jump", "+moveup", K_SPACE, 0 }, { "Crouch", "+movedown", K_CTRL, 'c' },
+	{ "Fire", "+attack", K_MOUSE1, 0 }, { "Aim down sights", "+button5", K_MOUSE2, 0 }, { "Reload", "+button6", 'r', 0 },
+	{ "Frag grenade", "+button7", 'g', 0 }, { "Quick melee", "+button9", 'v', 'f' }, { "Plant / defuse", "+button12", 'e', 0 },
+	{ "Grenade launcher", "+button10", 'b', K_MOUSE3 }, { "Primary", "weapon 1", '1', 0 }, { "Secondary", "weapon 2", '2', 0 },
+	{ "Knife", "weapon 3", '3', 0 }, { "Next weapon", "weapnext", 'q', K_MWHEELDOWN }, { "Previous weapon", "weapprev", K_MWHEELUP, 0 },
+	{ "Air Strike", "streak 1", '4', 0 }, { "Helicopter", "streak 2", '5', 0 }, { "AC-130", "streak 3", '6', 0 },
+	{ "MOAB", "streak 4", '7', 0 }, { "Loadouts", "ui_loadout", 'l', 0 }, { "Scoreboard", "+scores", K_TAB, 0 },
+	{ "Chat", "messagemode", 't', 0 } };
+
+// the sticks always move and look
+static const control_t padControls[] = {
+	{ "Fire", "+attack", K_PAD0_RIGHTTRIGGER, 0 }, { "Aim down sights", "+button5", K_PAD0_LEFTTRIGGER, 0 },
+	{ "Frag grenade", "+button7", K_PAD0_RIGHTSHOULDER, 0 }, { "Grenade launcher", "+button10", K_PAD0_LEFTSHOULDER, 0 },
+	{ "Jump", "+moveup; +padjump", K_PAD0_A, 0 }, { "Crouch (tap)", "+padcrouch", K_PAD0_B, 0 },
+	{ "Reload, plant, defuse", "+button6; +button12", K_PAD0_X, 0 }, { "Switch weapon", "weapnext", K_PAD0_Y, 0 },
+	{ "Sprint (tap)", "+padsprint", K_PAD0_LEFTSTICK_CLICK, 0 }, { "Knife", "+button9", K_PAD0_RIGHTSTICK_CLICK, 0 },
+	{ "Air Strike", "streak 1", K_PAD0_DPAD_UP, 0 }, { "Helicopter", "streak 2", K_PAD0_DPAD_RIGHT, 0 },
+	{ "AC-130", "streak 3", K_PAD0_DPAD_DOWN, 0 }, { "MOAB", "streak 4", K_PAD0_DPAD_LEFT, 0 },
+	{ "Scoreboard", "+scores", K_PAD0_BACK, 0 } };
+
+#define NUM_KEY_CONTROLS	(int)( sizeof( keyControls ) / sizeof( keyControls[0] ) )
+#define NUM_PAD_CONTROLS	(int)( sizeof( padControls ) / sizeof( padControls[0] ) )
+
+static qboolean IsPadKey( int key ) {
+	return key >= K_PAD0_A && key <= K_PAD0_TOUCHPAD;
+}
+
+static const char *KeyName( int key ) {
+	static const char	*pad[][2] = { { "PAD0_A", "A" }, { "PAD0_B", "B" }, { "PAD0_X", "X" }, { "PAD0_Y", "Y" },
+		{ "PAD0_BACK", "Back" }, { "PAD0_LEFTSTICK_CLICK", "L3" }, { "PAD0_RIGHTSTICK_CLICK", "R3" },
+		{ "PAD0_LEFTSHOULDER", "LB" }, { "PAD0_RIGHTSHOULDER", "RB" }, { "PAD0_LEFTTRIGGER", "LT" },
+		{ "PAD0_RIGHTTRIGGER", "RT" }, { "PAD0_DPAD_UP", "D-pad up" }, { "PAD0_DPAD_DOWN", "D-pad down" },
+		{ "PAD0_DPAD_LEFT", "D-pad left" }, { "PAD0_DPAD_RIGHT", "D-pad right" } };
+	char	name[32];
+	int		i;
+
+	trap_Key_KeynumToStringBuf( key, name, sizeof( name ) );
+	for ( i = 0 ; i < (int)( sizeof( pad ) / sizeof( pad[0] ) ) ; i++ ) {
+		if ( !Q_stricmp( name, pad[i][0] ) ) {
+			return pad[i][1];
+		}
+	}
+	if ( name[0] && !name[1] && name[0] >= 'a' && name[0] <= 'z' ) {
+		name[0] += 'A' - 'a';
+	}
+	return va( "%s", name );
+}
+
+// up to two keys for every control in a table
+static void FindKeys( const control_t *table, int count, qboolean pad, int keys[][2] ) {
+	char	bind[64];
+	int		k, i;
+
+	for ( i = 0 ; i < count ; i++ ) {
+		keys[i][0] = keys[i][1] = 0;
+	}
+	for ( k = 1 ; k < MAX_KEYS ; k++ ) {
+		if ( IsPadKey( k ) != pad ) {
+			continue;
+		}
+		trap_Key_GetBindingBuf( k, bind, sizeof( bind ) );
+		if ( !bind[0] ) {
+			continue;
+		}
+		for ( i = 0 ; i < count ; i++ ) {
+			if ( !Q_stricmp( bind, table[i].command ) ) {
+				if ( !keys[i][0] ) {
+					keys[i][0] = k;
+				} else if ( !keys[i][1] ) {
+					keys[i][1] = k;
+				}
+				break;
+			}
+		}
+	}
+}
+
+static void Unbind( const char *command, qboolean pad ) {
+	char	bind[64];
+	int		k;
+
+	for ( k = 1 ; k < MAX_KEYS ; k++ ) {
+		if ( IsPadKey( k ) == pad ) {
+			trap_Key_GetBindingBuf( k, bind, sizeof( bind ) );
+			if ( !Q_stricmp( bind, command ) ) {
+				trap_Key_SetBinding( k, "" );
+			}
+		}
+	}
+}
+
+// the HUD prompts name whatever is bound now
+static void KeyLabels( void ) {
+	static const char	*cvars[] = { "hl_key_use", "hl_key_reload", "hl_key_gl", "hl_key_streak1", "hl_key_streak2", "hl_key_streak3", "hl_key_streak4" };
+	static const char	*commands[] = { "+button12", "+button6", "+button10", "streak 1", "streak 2", "streak 3", "streak 4" };
+	static const char	*padCommands[] = { "+button6; +button12", "+button6; +button12", "+button10", "streak 1", "streak 2", "streak 3", "streak 4" };
+	char	bind[64], text[64];
+	int		i, k, key, padKey;
+
+	for ( i = 0 ; i < 7 ; i++ ) {
+		key = padKey = 0;
+		for ( k = 1 ; k < MAX_KEYS ; k++ ) {
+			trap_Key_GetBindingBuf( k, bind, sizeof( bind ) );
+			if ( !IsPadKey( k ) && !key && !Q_stricmp( bind, commands[i] ) ) {
+				key = k;
+			} else if ( IsPadKey( k ) && !padKey && !Q_stricmp( bind, padCommands[i] ) ) {
+				padKey = k;
+			}
+		}
+		Q_strncpyz( text, key ? KeyName( key ) : "-", sizeof( text ) );
+		// only the plant prompt has room for both
+		if ( i == 0 && padKey ) {
+			Q_strcat( text, sizeof( text ), va( " / %s", KeyName( padKey ) ) );
+		}
+		trap_Cvar_Set( cvars[i], text );
+	}
+}
+
+static void EndCapture( void ) {
+	capture = -1;
+	trap_Cvar_Set( "ui_bindCapture", "0" );
+}
+
+// the next key pressed takes the waiting control
+static void Capture( int key ) {
+	const control_t	*c;
+	qboolean		pad;
+
+	pad = controlsTab == 1;
+	c = pad ? &padControls[capture] : &keyControls[capture];
+	if ( key == K_ESCAPE ) {
+		EndCapture();
+		return;
+	}
+	if ( !pad && ( key == K_BACKSPACE || key == K_DEL ) ) {
+		Unbind( c->command, pad );
+	} else if ( IsPadKey( key ) == pad ) {
+		Unbind( c->command, pad );		// the new key replaces the old ones
+		trap_Key_SetBinding( key, c->command );
+	} else {
+		return;		// wrong device for this page
+	}
+	EndCapture();
+	KeyLabels();
+}
+
+static void DefaultControls( qboolean pad ) {
+	const control_t	*table;
+	int				i, count;
+
+	table = pad ? padControls : keyControls;
+	count = pad ? NUM_PAD_CONTROLS : NUM_KEY_CONTROLS;
+	for ( i = 0 ; i < count ; i++ ) {
+		Unbind( table[i].command, pad );
+	}
+	for ( i = 0 ; i < count ; i++ ) {
+		trap_Key_SetBinding( table[i].key1, table[i].command );
+		if ( table[i].key2 ) {
+			trap_Key_SetBinding( table[i].key2, table[i].command );
+		}
+	}
+	if ( pad ) {
+		trap_Cvar_Set( "hl_padLayout", "0" );
+	}
+	KeyLabels();
 }
 
 static void SetMenu( int m ) {
+	if ( capture >= 0 ) {
+		EndCapture();
+	}
 	if ( m == M_NONE ) {
 		menu = M_NONE;
 		parentMenu = M_NONE;
@@ -252,6 +440,12 @@ static void EditText( char *buf, int size, int key ) {
 
 static void UI_KeyEvent( int key, int down ) {
 	if ( !down ) {
+		return;
+	}
+	if ( capture >= 0 ) {
+		if ( !( key & K_CHAR_FLAG ) ) {
+			Capture( key );
+		}
 		return;
 	}
 	if ( key == K_MOUSE1 ) {
@@ -367,9 +561,15 @@ static void MainMenu( void ) {
 	if ( Item( 0, 264, 340, 27, 58, "Challenges", qfalse, "Kills unlock attachments, headshots unlock camos." ) ) SetMenu( M_CHALLENGES );
 	if ( Item( 0, 292, 340, 27, 58, "Barracks", qfalse, "Your rank, XP and prestige." ) ) SetMenu( M_BARRACKS );
 	if ( Item( 0, 320, 340, 27, 58, "Options", qfalse, "Video, sound and mouse settings." ) ) SetMenu( M_SETTINGS );
-	if ( Item( 0, 348, 340, 27, 58, "Controls", qfalse, "Key bindings." ) ) SetMenu( M_CONTROLS );
+	if ( Item( 0, 348, 340, 27, 58, "Controls", qfalse, "Change your keys and buttons." ) ) SetMenu( M_CONTROLS );
 	if ( Item( 0, 390, 340, 27, 58, "Quit", qfalse, "Leave the game." ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
 	RankCard( scr_w - 210, 440 );
+	{
+		char	version[64];
+
+		trap_Cvar_VariableStringBuffer( "hl_version", version, sizeof( version ) );
+		Draw_Text( 59, 164, 10, colDim, version, 0 );
+	}
 }
 
 static void PlayMenu( void ) {
@@ -488,7 +688,9 @@ static int Picker( float x, float y, float w, const char *value ) {
 }
 
 static void LoadoutMenu( void ) {
-	int						i, sel, d, slot, kills, heads, next, need, mag;
+	int						i, sel, d, slot, kills, heads, next, need, mag, xp, gun, att;
+	qboolean				locked, equipped;
+	static int				editShown = -1, category, sidearm;
 	char					cur[48];
 	float					px, pw, cw, y, iw;
 	static int				shown;		// weapon in the details panel
@@ -500,6 +702,7 @@ static void LoadoutMenu( void ) {
 	for ( i = 0 ; i < NUM_CLASSES ; i++ ) {
 		if ( Item( 0, 110 + i * 29, 200, 28, 40, va( "%s%s", bg_classNames[i], i == sel ? "  *" : "" ), i == editClass, NULL ) ) {
 			editClass = i;
+			editShown = -1;
 			shown = 0;
 		}
 	}
@@ -512,47 +715,74 @@ static void LoadoutMenu( void ) {
 	pw = scr_w - px - 14;
 	if ( pw > 373 ) pw = 373;
 
+	xp = (int)XP();
+	// primaries by category, so a dozen guns fit one column
+	if ( editShown != editClass ) {
+		editShown = editClass;
+		category = bg_weapons[bg_primaries[l.primary]].category;
+	}
 	Draw_Text( 207, 94, 10, colOlive, "PRIMARY", 0 );
+	d = Picker( 207, 105, cw, bg_categoryNames[category] );
+	category = ( category + d + NUM_CATEGORIES ) % NUM_CATEGORIES;
+	y = 130;
 	for ( i = 0 ; i < NUM_PRIMARIES ; i++ ) {
-		if ( Button( 207, 106 + i * 22, cw, 20, bg_weapons[bg_primaries[i]].name, i == l.primary ) ) {
-			if ( i != l.primary ) {
+		gun = bg_primaries[i];
+		if ( bg_weapons[gun].category != category ) {
+			continue;
+		}
+		locked = !BG_Unlocked( gun, xp );
+		if ( Button( 207, y, cw, 20, bg_weapons[gun].name, i == l.primary ) ) {
+			if ( !locked && i != l.primary ) {
 				l.att[0] = ATT_NONE;
 				l.camo[0] = 0;
+				l.primary = i;
 			}
-			l.primary = i;
-			shown = bg_primaries[i];
+			shown = gun;		// a locked gun can still be looked over
+		}
+		if ( locked ) {
+			Draw_Text( 207 + cw - 6, y + 4, 10, colDim, va( "Lv %i", bg_weapons[gun].level ), 2 );
+		}
+		y += 22;
+	}
+
+	Draw_Text( 207, 220, 10, colOlive, "SIDEARM", 0 );
+	d = Picker( 207, 231, cw, bg_weapons[bg_secondaries[sidearm]].name );
+	if ( d ) {
+		sidearm = ( sidearm + d + NUM_SECONDARIES ) % NUM_SECONDARIES;
+		shown = bg_secondaries[sidearm];
+		if ( BG_Unlocked( shown, xp ) ) {
+			l.secondary = sidearm;
+			l.att[1] = ATT_NONE;
+			l.camo[1] = 0;
 		}
 	}
-	Draw_Text( 207, 219, 10, colOlive, "SIDEARM", 0 );
-	for ( i = 0 ; i < NUM_SECONDARIES ; i++ ) {
-		if ( Button( 207, 231 + i * 22, cw, 20, bg_weapons[bg_secondaries[i]].name, i == l.secondary ) ) {
-			if ( i != l.secondary ) {
-				l.att[1] = ATT_NONE;
-				l.camo[1] = 0;
-			}
-			l.secondary = i;
-			shown = bg_secondaries[i];
-		}
+	if ( !BG_Unlocked( bg_secondaries[sidearm], xp ) ) {
+		Draw_Text( 207 + cw / 2, 254, 10, colRed, va( "Unlocks at level %i", bg_weapons[bg_secondaries[sidearm]].level ), 1 );
 	}
-	if ( shown != bg_primaries[l.primary] && shown != bg_secondaries[l.secondary] ) {
+	if ( !shown ) {
 		shown = bg_primaries[l.primary];
+		sidearm = l.secondary;
 	}
-	slot = shown == bg_secondaries[l.secondary];
+	// attachments and camos belong to whichever slot is being looked at
+	slot = bg_weapons[shown].category == CAT_PISTOL;
 	Progress( shown, &kills, &heads );
 
 	Draw_Text( 207, 279, 10, colOlive, "ATTACHMENT", 0 );
-	d = Picker( 207, 290, cw, bg_attNames[l.att[slot]] );
-	if ( d ) l.att[slot] = CycleAttachment( shown, l.att[slot], d );
+	// a locked gun only gets looked at
+	equipped = shown == ( slot ? bg_secondaries[l.secondary] : bg_primaries[l.primary] );
+	d = Picker( 207, 290, cw, bg_attNames[equipped ? l.att[slot] : 0] );
+	if ( d && equipped ) l.att[slot] = CycleAttachment( shown, l.att[slot], d );
 	Draw_Text( 207, 314, 10, colOlive, "CAMO", 0 );
-	d = Picker( 207, 325, cw, bg_camoNames[l.camo[slot]] );
-	if ( d ) l.camo[slot] = CycleCamo( shown, l.camo[slot], d );
-	Swatch( 232, 329, 13, 13, l.camo[slot] );
+	d = Picker( 207, 325, cw, bg_camoNames[equipped ? l.camo[slot] : 0] );
+	if ( d && equipped ) l.camo[slot] = CycleCamo( shown, l.camo[slot], d );
+	Swatch( 232, 329, 13, 13, equipped ? l.camo[slot] : 0 );
 	Draw_Text( 207, 349, 10, colOlive, "PERK", 0 );
 	d = Picker( 207, 360, cw, bg_perkNames[l.perk] );
 	l.perk = ( l.perk + d + NUM_PERKS ) % NUM_PERKS;
 
+	att = equipped ? l.att[slot] : ATT_NONE;
 	w = &bg_weapons[shown];
-	mag = BG_MagSize( shown, l.att[slot] );
+	mag = BG_MagSize( shown, att );
 	Draw_Rect( px, 94, pw, 319, colPanel );
 	Draw_Rect( px, 94, pw, 1, colLine );
 	Draw_Rect( px, 413, pw, 1, colLine );
@@ -560,8 +790,8 @@ static void LoadoutMenu( void ) {
 	Draw_Text( px + 16, 131, 11, colDim, va( "%i rounds  -  %s", mag, w->automatic ? "automatic" : "semi-automatic" ), 0 );
 	iw = pw - 24 > 264 ? 264 : pw - 24;
 	Draw_Tinted( px + ( pw - iw ) / 2, 144, iw, iw / 2, trap_R_RegisterShaderNoMip(
-		l.att[slot] ? va( "gfx/menu/w_%s_%i", w->file, l.att[slot] ) : va( "gfx/menu/w_%s", w->file ) ), colWhite );
-	Swatch( px + pw - 44, 104, 28, 28, l.camo[slot] );
+		att ? va( "gfx/menu/w_%s_%i", w->file, att ) : va( "gfx/menu/w_%s", w->file ) ), colWhite );
+	Swatch( px + pw - 44, 104, 28, 28, equipped ? l.camo[slot] : 0 );
 
 	// what this gun is working towards
 	next = -1;
@@ -581,10 +811,10 @@ static void LoadoutMenu( void ) {
 		: va( "%s camo: %i / %i headshots", bg_camoNames[i], heads, bg_camoHeads[i] ), 0 );
 
 	y = 316;
-	StatBar( px + 16, y, pw - 32, "Damage", w->damage * w->pellets / 126.0f );
+	StatBar( px + 16, y, pw - 32, "Damage", w->damage * w->pellets / 150.0f );
 	StatBar( px + 16, y + 14, pw - 32, "Fire rate", 72.0f / w->fireMsec );
-	StatBar( px + 16, y + 28, pw - 32, "Range", w->farRange * ( l.att[slot] == ATT_SILENCER ? 0.7f : 1.0f ) / 3600.0f );
-	StatBar( px + 16, y + 42, pw - 32, "Control", 1 - w->kickPitch * ( l.att[slot] == ATT_GRIP ? 0.62f : 1.0f ) / 4.5f );
+	StatBar( px + 16, y + 28, pw - 32, "Range", w->farRange * ( att == ATT_SILENCER ? 0.7f : 1.0f ) / 3600.0f );
+	StatBar( px + 16, y + 42, pw - 32, "Control", 1 - w->kickPitch * ( att == ATT_GRIP ? 0.62f : 1.0f ) / 4.5f );
 	StatBar( px + 16, y + 56, pw - 32, "Mobility", ( w->moveScale - 0.82f ) * 4 );
 	Draw_Text( px + 16, 394, 11, colText, va( "%s: %s", bg_perkNames[l.perk], bg_perkDesc[l.perk] ), 0 );
 
@@ -594,7 +824,10 @@ static void LoadoutMenu( void ) {
 	if ( sel == editClass ) {
 		trap_Cvar_Set( "hl_loadout", cur );
 	}
-	hint = l.att[slot] ? bg_attDesc[l.att[slot]] : "Every class carries a knife and frags. Changes apply on your next spawn.";
+	if ( !BG_Unlocked( shown, xp ) ) {
+		Draw_Text( px + pw / 2, 262, 12, colRed, va( "LOCKED  -  reach level %i", w->level ), 1 );
+	}
+	hint = att ? bg_attDesc[att] : "Every class carries a knife and frags. Changes apply on your next spawn.";
 
 	if ( Item( 0, 352, 200, 28, 40, sel == editClass ? "Equipped" : "Equip Class", qfalse, NULL ) ) {
 		trap_Cvar_Set( "hl_class", va( "%i", editClass ) );
@@ -605,15 +838,29 @@ static void LoadoutMenu( void ) {
 
 // every gun's unlock ladder
 static void ChallengesMenu( void ) {
-	static int	gun = FIRST_GUN;
-	int			i, kills, heads, need;
+	static int	gun = FIRST_GUN, category;
+	int			i, d, n, kills, heads, need;
 	float		x, y, w;
 
 	Title( "CHALLENGES" );
-	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
-		if ( Item( 0, 106 + ( i - FIRST_GUN ) * 29, 200, 28, 40, bg_weapons[i].name, i == gun, NULL ) ) {
+	d = Picker( 20, 100, 170, bg_categoryNames[category] );
+	if ( d ) {
+		category = ( category + d + NUM_CATEGORIES + 1 ) % ( NUM_CATEGORIES + 1 );
+		for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
+			if ( IS_GUN( i ) && bg_weapons[i].category == category ) {
+				gun = i;
+				break;
+			}
+		}
+	}
+	for ( i = FIRST_GUN, n = 0 ; i <= LAST_GUN ; i++ ) {
+		if ( !IS_GUN( i ) || bg_weapons[i].category != category ) {
+			continue;
+		}
+		if ( Item( 0, 130 + n * 29, 200, 28, 20, bg_weapons[i].name, i == gun, NULL ) ) {
 			gun = i;
 		}
+		n++;
 	}
 	Progress( gun, &kills, &heads );
 	w = scr_w - 228;
@@ -621,6 +868,9 @@ static void ChallengesMenu( void ) {
 	x = 214;
 	Draw_Rect( x, 94, w, 320, colPanel );
 	Draw_Head( x + 14, 101, 19, colTitle, bg_weapons[gun].name, 0 );
+	if ( !BG_Unlocked( gun, (int)XP() ) ) {
+		Draw_Text( x + 200, 106, 11, colRed, va( "Unlocks at level %i", bg_weapons[gun].level ), 0 );
+	}
 	Draw_Text( x + w - 14, 106, 11, colText, va( "%i kills   -   %i headshots", kills, heads ), 2 );
 
 	Draw_Text( x + 14, 130, 10, colOlive, "ATTACHMENTS  -  KILLS", 0 );
@@ -656,7 +906,7 @@ static void ChallengesMenu( void ) {
 		Draw_Text( x + 14, 332 + i * 15, 12, colText, va( "%i   %s   [key %i]", bg_streakKills[i], bg_streakNames[i], 4 + i ), 0 );
 	}
 	Draw_Text( x + 14, 397, 10, colDim, "Unused streaks are lost when the match ends.", 0 );
-	hint = va( "Each attachment or camo unlocked is worth %i XP.", CHALLENGE_XP );
+	hint = gun == WP_RPG ? "Rockets cannot headshot, so every RPG kill counts towards its camos." : va( "Each attachment or camo unlocked is worth %i XP.", CHALLENGE_XP );
 }
 
 static int	barracksTab;
@@ -684,6 +934,7 @@ static void ServiceRecord( void ) {
 	best = 0;
 	bestKills = 0;
 	for ( w = FIRST_GUN ; w <= LAST_GUN ; w++ ) {
+		if ( !IS_GUN( w ) ) continue;
 		BG_ParseProgress( CvarString( va( "hl_w%i", w ) ), &kills, &heads );
 		if ( kills > bestKills ) {
 			best = w;
@@ -871,21 +1122,41 @@ static void SettingsMenu( void ) {
 	if ( Item( 0, 360, 260, 28, 40, "Apply Video", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
 }
 
-static int	controlsTab;
+// one clickable row: the action and what is bound to it
+static void ControlRow( float x, float y, float w, float h, int index, const char *label, const int *keys ) {
+	const char	*value;
+	char		first[32];
+	qboolean	over;
+
+	over = Hover( x, y, w, h );
+	Draw_Rect( x, y, w, h, colPanel );
+	if ( over || capture == index ) {
+		Draw_Grad( x, y, w, h, colBar, qfalse );
+	}
+	if ( capture == index ) {
+		value = "press...";
+	} else if ( !keys[0] ) {
+		value = "-";
+	} else {
+		Q_strncpyz( first, KeyName( keys[0] ), sizeof( first ) );
+		value = keys[1] ? va( "%s, %s", first, KeyName( keys[1] ) ) : first;
+	}
+	Draw_Text( x + 8, y + 3, 11, over ? colWhite : colDim, label, 0 );
+	Draw_Text( x + w - 8, y + 3, 11, capture == index ? colYellow : colWhite, value, 2 );
+	if ( capture < 0 && Clicked( over ) ) {
+		capture = index;
+		trap_Cvar_Set( "ui_bindCapture", "1" );
+	}
+}
 
 static void PadMenu( void ) {
-	static const char	*rows[][2] = {
-		{ "Move / look", "Left / right stick" }, { "Fire / aim down sights", "RT / LT" }, { "Frag grenade", "RB" },
-		{ "Grenade launcher", "LB" }, { "Jump", "A" }, { "Crouch (tap)", "B" }, { "Reload, plant, defuse", "X" },
-		{ "Switch weapon or cannon", "Y" }, { "Sprint (tap)", "Click left stick" }, { "Knife", "Click right stick" },
-		{ "Killstreaks", "D-pad" }, { "Scoreboard / menu", "Back / Start" } };
-	const char	*value;
-	int			i, d, layout;
-	float		sens;
-	int			invert;
+	int		keys[NUM_PAD_CONTROLS][2];
+	int		i, d, layout;
+	float	sens, w;
+	int		invert;
 
 	layout = (int)trap_Cvar_VariableValue( "hl_padLayout" ) != 0;
-	if ( Stepper( 40, 96, "Layout", layout ? "Tactical" : "Regular" ) ) {
+	if ( Stepper( 40, 96, "Preset", layout ? "Tactical" : "Regular" ) ) {
 		PadBinds( !layout );
 	}
 	sens = trap_Cvar_VariableValue( "joy_sensitivity" );
@@ -898,39 +1169,37 @@ static void PadMenu( void ) {
 	if ( Stepper( 40, 148, "Invert look", invert ? "On" : "Off" ) ) {
 		trap_Cvar_Set( "joy_invert", invert ? "0" : "1" );
 	}
-	for ( i = 0 ; i < 12 ; i++ ) {
-		value = rows[i][1];
-		// Tactical swaps these two
-		if ( layout && i == 5 ) value = "Click right stick";
-		if ( layout && i == 9 ) value = "B";
-		Draw_Rect( 40, 184 + i * 20, 520, 18, colPanel );
-		Draw_Text( 52, 186 + i * 20, 12, colDim, rows[i][0], 0 );
-		Draw_Text( 548, 186 + i * 20, 12, colWhite, value, 2 );
+	w = ( scr_w - 88 ) / 2;
+	if ( w > 300 ) w = 300;
+	FindKeys( padControls, NUM_PAD_CONTROLS, qtrue, keys );
+	for ( i = 0 ; i < NUM_PAD_CONTROLS ; i++ ) {
+		ControlRow( 40 + ( i / 8 ) * ( w + 8 ), 180 + ( i % 8 ) * 22, w, 20, i, padControls[i].label, keys[i] );
 	}
+	Draw_Text( 40, 364, 11, colDim, "Click an action, then press a button. Start cancels. Sticks move and look.", 0 );
 }
 
 static void ControlsMenu( void ) {
-	static const char *rows[][2] = {
-		{ "Move", "W A S D" }, { "Sprint", "Shift" }, { "Jump / Crouch", "Space / Ctrl or C" },
-		{ "Fire", "Mouse 1" }, { "Aim down sights", "Mouse 2" }, { "Reload", "R" },
-		{ "Frag grenade", "G" }, { "Quick melee", "V or F" }, { "Plant / defuse", "E" }, { "Primary / Secondary / Knife", "1 / 2 / 3" },
-		{ "Swap weapon", "Q or wheel" }, { "Loadouts", "L" }, { "Scoreboard", "Tab" }, { "Chat", "T" },
-		{ "Killstreaks", "4 / 5 / 6 / 7" }, { "Grenade launcher", "B or Mouse 3" }, { "AC-130 cannons", "1 / 2 / 3 or wheel" }
-	};
+	int		keys[NUM_KEY_CONTROLS][2];
 	int		i;
+	float	w;
 
 	Title( "CONTROLS" );
-	if ( Button( 340, 62, 106, 20, "Keyboard", controlsTab == 0 ) ) controlsTab = 0;
-	if ( Button( 454, 62, 106, 20, "Controller", controlsTab == 1 ) ) controlsTab = 1;
+	if ( Button( 340, 62, 106, 20, "Keyboard", controlsTab == 0 ) && capture < 0 ) controlsTab = 0;
+	if ( Button( 454, 62, 106, 20, "Controller", controlsTab == 1 ) && capture < 0 ) controlsTab = 1;
+	if ( Item( 0, 408, 200, 22, 40, "Reset to defaults", qfalse, NULL ) && capture < 0 ) {
+		DefaultControls( controlsTab == 1 );
+	}
 	if ( controlsTab ) {
 		PadMenu();
 		return;
 	}
-	for ( i = 0 ; i < 17 ; i++ ) {
-		Draw_Rect( 40, 92 + i * 20, 380, 18, colPanel );
-		Draw_Text( 48, 94 + i * 20, 12, colDim, rows[i][0], 0 );
-		Draw_Text( 412, 94 + i * 20, 12, colWhite, rows[i][1], 2 );
+	w = ( scr_w - 88 ) / 2;
+	if ( w > 300 ) w = 300;
+	FindKeys( keyControls, NUM_KEY_CONTROLS, qfalse, keys );
+	for ( i = 0 ; i < NUM_KEY_CONTROLS ; i++ ) {
+		ControlRow( 40 + ( i / 13 ) * ( w + 8 ), 92 + ( i % 13 ) * 22, w, 20, i, keyControls[i].label, keys[i] );
 	}
+	Draw_Text( 40, 386, 11, colDim, "Click an action, then press a key or mouse button. Delete clears, Esc cancels.", 0 );
 }
 
 static void InGameMenu( void ) {
@@ -941,19 +1210,20 @@ static void InGameMenu( void ) {
 	gt = atoi( Info_ValueForKey( info, "g_gametype" ) );
 	Draw_Grad( 0, 0, 420, 480, colBlack, qfalse );
 	Draw_Head( 40, 60, 40, colTitle, "HARDLINE", 0 );
-	if ( Item( 0, 130, 280, 28, 40, "Resume", qfalse, NULL ) ) SetMenu( M_NONE );
-	if ( Item( 0, 160, 280, 28, 40, "Change Class", qfalse, NULL ) ) SetMenu( M_LOADOUT );
+	if ( Item( 0, 118, 280, 28, 40, "Resume", qfalse, NULL ) ) SetMenu( M_NONE );
+	if ( Item( 0, 146, 280, 28, 40, "Change Class", qfalse, NULL ) ) SetMenu( M_LOADOUT );
 	if ( TEAM_GAME( gt ) ) {
-		if ( Item( 0, 190, 280, 28, 40, "Join Red", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team red\n" ); SetMenu( M_NONE ); }
-		if ( Item( 0, 220, 280, 28, 40, "Join Blue", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team blue\n" ); SetMenu( M_NONE ); }
-	} else if ( Item( 0, 190, 280, 28, 40, "Join Fight", qfalse, NULL ) ) {
+		if ( Item( 0, 174, 280, 28, 40, "Join Red", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team red\n" ); SetMenu( M_NONE ); }
+		if ( Item( 0, 202, 280, 28, 40, "Join Blue", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team blue\n" ); SetMenu( M_NONE ); }
+	} else if ( Item( 0, 174, 280, 28, 40, "Join Fight", qfalse, NULL ) ) {
 		trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team free\n" );
 		SetMenu( M_NONE );
 	}
-	if ( Item( 0, 250, 280, 28, 40, "Spectate", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team spectator\n" ); SetMenu( M_NONE ); }
-	if ( Item( 0, 280, 280, 28, 40, "Barracks", qfalse, NULL ) ) SetMenu( M_BARRACKS );
-	if ( Item( 0, 310, 280, 28, 40, "Challenges", qfalse, NULL ) ) SetMenu( M_CHALLENGES );
-	if ( Item( 0, 340, 280, 28, 40, "Options", qfalse, NULL ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 230, 280, 28, 40, "Spectate", qfalse, NULL ) ) { trap_Cmd_ExecuteText( EXEC_APPEND, "cmd team spectator\n" ); SetMenu( M_NONE ); }
+	if ( Item( 0, 258, 280, 28, 40, "Barracks", qfalse, NULL ) ) SetMenu( M_BARRACKS );
+	if ( Item( 0, 286, 280, 28, 40, "Challenges", qfalse, NULL ) ) SetMenu( M_CHALLENGES );
+	if ( Item( 0, 314, 280, 28, 40, "Options", qfalse, NULL ) ) SetMenu( M_SETTINGS );
+	if ( Item( 0, 342, 280, 28, 40, "Controls", qfalse, NULL ) ) SetMenu( M_CONTROLS );
 	if ( Item( 0, 376, 280, 28, 40, "Leave Match", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
 	if ( Item( 0, 406, 280, 28, 40, "Quit Game", qfalse, NULL ) ) trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
 }

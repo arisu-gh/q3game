@@ -54,6 +54,9 @@ The game lands in `build/Release/`. Run `play-hardline` from there.
 Plug one in and play. The left stick moves the cursor in menus, A selects and B
 goes back. **Controls > Controller** picks the layout, look speed and inversion.
 
+Every key and button can be rebound under **Controls**, from the main menu or the
+pause menu: pick an action, then press the new input.
+
 | Button | Regular | Tactical |
 |---|---|---|
 | Left / right stick | Move / look | Move / look |
@@ -70,8 +73,8 @@ goes back. **Controls > Controller** picks the layout, look speed and inversion.
 
 ## Search and Destroy
 
-One life a round. Attackers carry a bomb to site A or B and hold the use key to
-plant it; defenders stop them or defuse it. Sides swap every three rounds, and
+One life a round. Attackers carry a bomb to site A or B and hold the use key
+inside the striped square to plant it (if you are attacking, you start with it); defenders stop them or defuse it. Sides swap every three rounds, and
 you watch a teammate once you are out. Set the number of rounds to win (6 by
 default) when you start the game.
 
@@ -82,7 +85,23 @@ default) when you start the game.
 | Depot | Small | Shipping containers around a loading platform |
 | Outpost | Small | Walled compound with rooftops |
 | Township | Large | A suburban street with houses and back yards |
-| Railyard | Large | Freight trains, warehouses and a footbridge |
+| Railyard | Large | A snowbound yard: trains across the tracks, warehouses and a footbridge |
+
+On Depot, Township and Railyard the two team spawns cannot see each other.
+
+## Arsenal
+
+Guns unlock as you rank up, and lock again when you prestige.
+
+| Rank | Unlocks |
+|---|---|
+| 1 | M4, MP5, M870, M24, M249, M9, .44 Magnum |
+| 3 / 5 / 7 | Uzi / AK-47 / Glock 18 |
+| 9 / 11 / 13 | AA-12 / Dragunov / P90 |
+| 15 / 18 / 21 | Desert Eagle / FAL / RPD |
+| 24 / 28 | RPG-7 / Barrett .50 |
+
+The main menu shows the build number and commit you are running.
 
 ## Stats
 
@@ -137,8 +156,8 @@ A dedicated server is included: `hardline-server +set g_gametype 3 +map depot`
 
 ## Gun Game
 
-Everyone climbs the same ladder: M9, .44 Magnum, shotgun, SMG, carbine, LMG,
-sniper, knife. Two kills move you up (`hl_ggKills`), and one knife kill on the
+Everyone climbs the same ladder: M9, Desert Eagle, .44 Magnum, M870, AA-12, Uzi,
+P90, M4, AK-47, RPD, Dragunov, Barrett, RPG, knife. Two kills move you up (`hl_ggKills`), and one knife kill on the
 last level wins. A knife kill costs the victim a level, as does killing yourself.
 
 ## Layout

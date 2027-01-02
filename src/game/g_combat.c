@@ -20,17 +20,7 @@ qboolean G_IsStreakMod( int mod ) {
 
 // which gun's challenges a kill counts towards
 static int ModWeapon( int mod ) {
-	switch ( mod ) {
-	case MOD_MACHINEGUN:
-	case MOD_CHAINGUN: return WP_AR;
-	case MOD_PLASMA: return WP_SMG;
-	case MOD_SHOTGUN: return WP_SHOTGUN;
-	case MOD_RAILGUN: return WP_SNIPER;
-	case MOD_BFG: return WP_LMG;
-	case MOD_LIGHTNING: return WP_PISTOL;
-	case MOD_ROCKET: return WP_MAGNUM;
-	default: return WP_NONE;
-	}
+	return mod >= MOD_GUN && IS_GUN( mod - MOD_GUN ) ? mod - MOD_GUN : WP_NONE;
 }
 
 static void KillXP( gentity_t *self, gentity_t *attacker, int mod ) {
@@ -240,7 +230,7 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
 	if ( attacker == targ && G_IsStreakMod( mod ) ) {
 		return;
 	}
-	if ( attacker == targ && mod == MOD_GRENADE_SPLASH ) {
+	if ( attacker == targ && ( mod == MOD_GRENADE_SPLASH || mod == MOD_GUN + WP_RPG ) ) {
 		damage /= 2;
 	}
 	if ( cl->ps.stats[STAT_PERK] == PERK_VEST && mod != MOD_FALLING && mod != MOD_SUICIDE && mod != MOD_NAIL ) {
@@ -249,7 +239,7 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
 	if ( damage < 1 ) {
 		damage = 1;
 	}
-	if ( dir && mod == MOD_GRENADE_SPLASH ) {
+	if ( dir && ( mod == MOD_GRENADE_SPLASH || mod == MOD_GUN + WP_RPG ) ) {
 		VectorNormalize2( dir, kick );
 		VectorMA( cl->ps.velocity, damage * 3.0f, kick, cl->ps.velocity );
 		cl->ps.pm_time = 120;
@@ -295,9 +285,12 @@ static qboolean CanDamage( gentity_t *targ, vec3_t origin ) {
 
 void G_RadiusDamage( vec3_t origin, gentity_t *attacker, float damage, float radius, int mod ) {
 	int			i;
-	float		dist, points;
+	float		dist, points, core;
 	gentity_t	*ent;
 	vec3_t		dir;
+
+	// frags and rockets keep full force over their inner third
+	core = mod == MOD_GRENADE_SPLASH || mod == MOD_GUN + WP_RPG ? radius * 0.35f : 0;
 
 	for ( i = 0 ; i < g_maxclients.integer ; i++ ) {
 		ent = &g_entities[i];
@@ -309,7 +302,11 @@ void G_RadiusDamage( vec3_t origin, gentity_t *attacker, float damage, float rad
 		if ( dist >= radius || !CanDamage( ent, origin ) ) {
 			continue;
 		}
-		points = damage * ( 1.0f - dist / radius * 0.8f );
+		if ( core ) {
+			points = dist < core ? damage : damage * ( 1.0f - ( dist - core ) / ( radius - core ) * 0.75f );
+		} else {
+			points = damage * ( 1.0f - dist / radius * 0.8f );
+		}
 		dir[2] += 24;
 		G_Damage( ent, NULL, attacker, dir, (int)points, mod );
 	}
@@ -404,16 +401,7 @@ static void G_Restore( void ) {
 }
 
 static int WeaponMod( int weapon ) {
-	switch ( weapon ) {
-	case WP_KNIFE: return MOD_GAUNTLET;
-	case WP_SHOTGUN: return MOD_SHOTGUN;
-	case WP_SNIPER: return MOD_RAILGUN;
-	case WP_SMG: return MOD_PLASMA;
-	case WP_LMG: return MOD_BFG;
-	case WP_PISTOL: return MOD_LIGHTNING;
-	case WP_MAGNUM: return MOD_ROCKET;
-	default: return MOD_MACHINEGUN;
-	}
+	return weapon == WP_KNIFE ? MOD_GAUNTLET : MOD_GUN + weapon;
 }
 
 static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right, vec3_t up, float spread, int weapon ) {
@@ -465,7 +453,7 @@ static void FireBullet( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t ri
 		} else if ( weapon == WP_SNIPER && tr.endpos[2] < hit->r.currentOrigin[2] - 4 ) {
 			damage = 70;		// legs
 		}
-		if ( weapon == WP_SNIPER && ent->client->ps.stats[STAT_ADS] < 900 ) {
+		if ( ( w->flags & WF_SCOPE ) && ent->client->ps.stats[STAT_ADS] < 900 ) {
 			damage *= 0.7f;
 		}
 		G_Damage( hit, ent, ent, dir, (int)damage, WeaponMod( weapon ) );
@@ -485,6 +473,8 @@ static void EyeAxis( gentity_t *ent, vec3_t muzzle, vec3_t forward, vec3_t right
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 }
 
+static void FireRocket( gentity_t *ent );
+
 void FireWeapon( gentity_t *ent ) {
 	vec3_t				muzzle, forward, right, up;
 	const weaponDef_t	*w;
@@ -494,6 +484,10 @@ void FireWeapon( gentity_t *ent ) {
 	// a kill can swap the weapon in Gun Game before the last pellet is traced
 	weapon = ent->client->ps.weapon;
 	w = &bg_weapons[weapon];
+	if ( w->flags & WF_ROCKET ) {
+		FireRocket( ent );
+		return;
+	}
 	EyeAxis( ent, muzzle, forward, right, up );
 	// the bloom from this very shot should not widen it
 	i = ent->client->ps.stats[STAT_BLOOM];
@@ -552,10 +546,12 @@ static void G_Explode( gentity_t *ent ) {
 
 	VectorCopy( ent->r.currentOrigin, origin );
 	origin[2] += 4;
-	if ( !Q_stricmp( ent->classname, "40mm" ) ) {
-		G_Explosion( origin, ent->parent, 125, 220, MOD_CHAINGUN );
+	if ( !Q_stricmp( ent->classname, "rocket" ) ) {
+		G_Explosion( origin, ent->parent, bg_weapons[WP_RPG].damage, 320, MOD_GUN + WP_RPG );
+	} else if ( !Q_stricmp( ent->classname, "40mm" ) ) {
+		G_Explosion( origin, ent->parent, 160, 280, MOD_CHAINGUN );
 	} else {
-		G_Explosion( origin, ent->parent, bg_weapons[WP_GRENADE].damage, 260, MOD_GRENADE_SPLASH );
+		G_Explosion( origin, ent->parent, bg_weapons[WP_GRENADE].damage, 380, MOD_GRENADE_SPLASH );
 	}
 	G_FreeEntity( ent );
 }
@@ -580,6 +576,29 @@ void FireLauncher( gentity_t *ent ) {
 	VectorCopy( muzzle, g->r.currentOrigin );
 	VectorScale( forward, 1700, g->s.pos.trDelta );
 	g->s.pos.trDelta[2] += 60;
+	SnapVector( g->s.pos.trDelta );
+	trap_LinkEntity( g );
+}
+
+static void FireRocket( gentity_t *ent ) {
+	gentity_t	*g;
+	vec3_t		muzzle, forward, right, up;
+
+	EyeAxis( ent, muzzle, forward, right, up );
+	g = G_Spawn();
+	Q_strncpyz( g->classname, "rocket", 24 );
+	g->s.eType = ET_MISSILE;
+	g->s.weapon = WP_RPG;
+	g->parent = ent;
+	g->r.ownerNum = ent - g_entities;
+	VectorSet( g->r.mins, -2, -2, -2 );
+	VectorSet( g->r.maxs, 2, 2, 2 );
+	g->explodeTime = level.time + 6000;
+	g->s.pos.trType = TR_LINEAR;
+	g->s.pos.trTime = level.time - 25;
+	VectorCopy( muzzle, g->s.pos.trBase );
+	VectorCopy( muzzle, g->r.currentOrigin );
+	VectorScale( forward, 1900, g->s.pos.trDelta );
 	SnapVector( g->s.pos.trDelta );
 	trap_LinkEntity( g );
 }
@@ -644,8 +663,13 @@ void G_RunMissile( gentity_t *ent ) {
 	if ( tr.fraction == 1.0f ) {
 		return;
 	}
+	// rockets that leave the map are gone
+	if ( ( tr.surfaceFlags & SURF_NOIMPACT ) && !Q_stricmp( ent->classname, "rocket" ) ) {
+		G_FreeEntity( ent );
+		return;
+	}
 	// launcher rounds go off where they land
-	if ( !Q_stricmp( ent->classname, "40mm" ) ) {
+	if ( !Q_stricmp( ent->classname, "40mm" ) || !Q_stricmp( ent->classname, "rocket" ) ) {
 		VectorAdd( ent->r.currentOrigin, tr.plane.normal, ent->r.currentOrigin );
 		G_Explode( ent );
 		return;

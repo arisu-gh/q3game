@@ -6,7 +6,7 @@ cgs_t		cgs;
 centity_t	cg_entities[MAX_GENTITIES];
 media_t		media;
 vmCvar_t	cg_fov, cg_sensAds, cg_loadout, cg_tracers, cg_draw2D, cg_killcam, cg_xp, cg_prestige;
-vmCvar_t	cg_progress[LAST_GUN - FIRST_GUN + 1];
+vmCvar_t	cg_progress[WP_NUM_WEAPONS];
 
 static void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum );
 static qboolean CG_ConsoleCommand( void );
@@ -121,35 +121,42 @@ static void CG_ReadConfigStrings( void ) {
 }
 
 static void CG_RegisterMedia( void ) {
-	static const char	*files[WP_NUM_WEAPONS] = { "", "knife", "ar", "smg", "shotgun", "sniper", "lmg", "pistol", "magnum", "grenade" };
-	int		i;
+		int		i;
 
-	for ( i = WP_KNIFE ; i < WP_GRENADE ; i++ ) {
-		media.vweap[i] = trap_R_RegisterModel( va( "models/v_%s.md3", files[i] ) );
-		media.wweap[i] = trap_R_RegisterModel( va( "models/w_%s.md3", files[i] ) );
-		media.fire_s[i] = trap_S_RegisterSound( va( "sound/fire_%s.wav", files[i] ), qfalse );
+	for ( i = WP_KNIFE ; i < WP_NUM_WEAPONS ; i++ ) {
+		if ( !IS_HELD( i ) ) {
+			continue;
+		}
+		media.vweap[i] = trap_R_RegisterModel( va( "models/v_%s.md3", bg_weapons[i].file ) );
+		media.wweap[i] = trap_R_RegisterModel( va( "models/w_%s.md3", bg_weapons[i].file ) );
+		media.fire_s[i] = trap_S_RegisterSound( va( "sound/fire_%s.wav", bg_weapons[i].file ), qfalse );
 	}
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {
 		static const char	*keys[NUM_ATTACHMENTS] = { "irons", "dot", "sil", "grip", "ext", "acog", "gl" };
 		int					a;
 
+		if ( !IS_GUN( i ) ) {
+			continue;
+		}
 		for ( a = 0 ; a < NUM_ATTACHMENTS ; a++ ) {
 			// not every gun has every part
-			if ( ( !a && i != WP_SNIPER ) || ( a && BG_AttachKills( i, a ) >= 0 ) ) {
-				media.att[i][a] = trap_R_RegisterModel( va( "models/a_%s_%s.md3", files[i], keys[a] ) );
+			if ( ( !a && !( bg_weapons[i].flags & ( WF_SCOPE | WF_ROCKET ) ) ) || ( a && BG_AttachKills( i, a ) >= 0 ) ) {
+				media.att[i][a] = trap_R_RegisterModel( va( "models/a_%s_%s.md3", bg_weapons[i].file, keys[a] ) );
 			}
 		}
 		for ( a = 1 ; a < NUM_CAMOS ; a++ ) {
-			media.skin[i][a][0] = trap_R_RegisterSkin( va( "models/skins/%s_%s_w.skin", files[i], bg_camoFiles[a] ) );
-			media.skin[i][a][1] = trap_R_RegisterSkin( va( "models/skins/%s_%s_v.skin", files[i], bg_camoFiles[a] ) );
+			media.skin[i][a][0] = trap_R_RegisterSkin( va( "models/skins/%s_%s_w.skin", bg_weapons[i].file, bg_camoFiles[a] ) );
+			media.skin[i][a][1] = trap_R_RegisterSkin( va( "models/skins/%s_%s_v.skin", bg_weapons[i].file, bg_camoFiles[a] ) );
 		}
 		if ( BG_AttachKills( i, ATT_SILENCER ) >= 0 ) {
-			media.silenced[i] = trap_S_RegisterSound( va( "sound/fire_%s_sil.wav", files[i] ), qfalse );
+			media.silenced[i] = trap_S_RegisterSound( va( "sound/fire_%s_sil.wav", bg_weapons[i].file ), qfalse );
 		}
 	}
 	for ( i = 0 ; i < 2 ; i++ ) {
 		media.skin[WP_KNIFE][CAMO_GOLD][i] = trap_R_RegisterSkin( va( "models/skins/knife_gold_%s.skin", i ? "v" : "w" ) );
 	}
+	media.rocket = trap_R_RegisterModel( "models/rocket.md3" );
+	media.rocketLoop = trap_S_RegisterSound( "sound/rocket.wav", qfalse );
 	media.jet = trap_R_RegisterModel( "models/jet.md3" );
 	media.heli = trap_R_RegisterModel( "models/heli.md3" );
 	media.rotor = trap_R_RegisterModel( "models/rotor.md3" );
@@ -186,6 +193,7 @@ static void CG_RegisterMedia( void ) {
 	media.tracer = trap_R_RegisterShader( "fx_tracer" );
 	media.spark = trap_R_RegisterShader( "fx_spark" );
 	media.smoke = trap_R_RegisterShader( "fx_smoke" );
+	media.snow = trap_R_RegisterShader( "fx_snow" );
 	media.flash = trap_R_RegisterShader( "fx_flash" );
 	media.blood = trap_R_RegisterShader( "fx_blood" );
 	media.fire = trap_R_RegisterShader( "fx_fire" );
@@ -246,7 +254,7 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 	}
 	trap_Cvar_Register( &cg_draw2D, "cg_draw2D", "1", 0 );
 	for ( i = FIRST_GUN ; i <= LAST_GUN ; i++ ) {		// kills and headshots per gun
-		trap_Cvar_Register( &cg_progress[i - FIRST_GUN], va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
+		if ( IS_GUN( i ) ) trap_Cvar_Register( &cg_progress[i], va( "hl_w%i", i ), "0 0", CVAR_ARCHIVE );
 	}
 
 	trap_GetGlconfig( &cgs.glconfig );
@@ -272,7 +280,7 @@ static void CG_Init( int serverMessageNum, int serverCommandSequence, int client
 }
 
 static void CG_SelectWeapon( int w ) {
-	if ( cg.snap && w > 0 && w < WP_GRENADE && ( cg.predicted.stats[STAT_WEAPONS] & ( 1 << w ) ) ) {
+	if ( cg.snap && BG_HasWeapon( &cg.predicted, w ) ) {
 		cg.weaponSelect = w;
 	}
 }
@@ -359,7 +367,17 @@ static void AwardXP( int amount, const char *reason ) {
 	trap_Cvar_Set( "hl_xp", va( "%i", xp ) );
 	trap_Cvar_Update( &cg_xp );
 	if ( BG_RankForXP( xp ) > rank ) {
+		int		i;
+
 		cg.rankTime = cg.time;
+		// a new gun at this level gets its own banner
+		for ( i = WP_AR ; i < WP_NUM_WEAPONS ; i++ ) {
+			if ( IS_GUN( i ) && bg_weapons[i].level > rank + 1 && bg_weapons[i].level <= BG_RankForXP( xp ) + 1 ) {
+				cg.unlockTime = cg.time;
+				Q_strncpyz( cg.unlockTitle, "NEW WEAPON UNLOCKED", sizeof( cg.unlockTitle ) );
+				Com_sprintf( cg.unlockText, sizeof( cg.unlockText ), "%s  -  equip it in Create a Class", bg_weapons[i].name );
+			}
+		}
 		trap_S_StartLocalSound( media.kill, CHAN_LOCAL_SOUND );
 	}
 	// quick successive awards add up
@@ -444,15 +462,19 @@ void CG_CountTime( void ) {
 static void WeaponKill( int w, int headshot ) {
 	int		kills, heads, a, c;
 
-	if ( w < FIRST_GUN || w > LAST_GUN ) {
+	if ( !IS_GUN( w ) ) {
 		return;
 	}
-	trap_Cvar_Update( &cg_progress[w - FIRST_GUN] );
-	BG_ParseProgress( cg_progress[w - FIRST_GUN].string, &kills, &heads );
+	// a rocket cannot score a headshot, so every kill counts towards its camos
+	if ( bg_weapons[w].flags & WF_ROCKET ) {
+		headshot = 1;
+	}
+	trap_Cvar_Update( &cg_progress[w] );
+	BG_ParseProgress( cg_progress[w].string, &kills, &heads );
 	kills++;
 	heads += headshot ? 1 : 0;
 	trap_Cvar_Set( va( "hl_w%i", w ), va( "%i %i", kills, heads ) );
-	trap_Cvar_Update( &cg_progress[w - FIRST_GUN] );
+	trap_Cvar_Update( &cg_progress[w] );
 
 	for ( a = 1 ; a < NUM_ATTACHMENTS ; a++ ) {
 		if ( BG_AttachKills( w, a ) == kills ) {
@@ -835,8 +857,7 @@ static void CG_Frame( int serverTime ) {
 	}
 
 	// Gun Game swaps weapons under us: never keep asking for one we lost
-	if ( cg.snap->ps.stats[STAT_HEALTH] > 0 && cg.weaponSelect < WP_GRENADE
-		&& !( cg.snap->ps.stats[STAT_WEAPONS] & ( 1 << cg.weaponSelect ) ) ) {
+	if ( cg.snap->ps.stats[STAT_HEALTH] > 0 && !BG_HasWeapon( &cg.snap->ps, cg.weaponSelect ) ) {
 		cg.weaponSelect = cg.snap->ps.stats[STAT_PRIMARY];
 	}
 

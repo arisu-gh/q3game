@@ -196,11 +196,11 @@ static void GiveLevelWeapon( gentity_t *ent ) {
 	if ( level_ >= NUM_GG_LEVELS ) level_ = NUM_GG_LEVELS - 1;
 	w = bg_ggLadder[level_];
 
-	cl->ps.stats[STAT_WEAPONS] = ( 1 << WP_KNIFE ) | ( 1 << w );
 	cl->ps.stats[STAT_PRIMARY] = w;
 	cl->ps.stats[STAT_SECONDARY] = w;
 	cl->ps.stats[STAT_PERK] = NUM_PERKS;		// none
-	cl->ps.ammo[w] = bg_weapons[w].mag;
+	memset( cl->ps.ammo, 0, HL_ATT_PRI * sizeof( cl->ps.ammo[0] ) );
+	*BG_Clip( &cl->ps, w ) = bg_weapons[w].mag;
 	cl->ps.stats[STAT_RESERVE_PRI] = cl->ps.stats[STAT_RESERVE_SEC] = bg_weapons[w].reserve;
 	cl->ps.stats[STAT_GRENADES] = 0;
 	cl->ps.stats[STAT_BLOOM] = 0;
@@ -247,8 +247,16 @@ void GiveLoadout( gentity_t *ent ) {
 	} else {
 		trap_GetUserinfo( ent - g_entities, userinfo, sizeof( userinfo ) );
 		BG_ParseLoadout( Info_ValueForKey( userinfo, "hl_loadout" ), &l );
+		// a gun not yet earned falls back to the starter
+		if ( !BG_Unlocked( bg_primaries[l.primary], atoi( Info_ValueForKey( userinfo, "hl_xp" ) ) ) ) {
+			l.primary = 0;
+			l.att[0] = l.camo[0] = 0;
+		}
+		if ( !BG_Unlocked( bg_secondaries[l.secondary], atoi( Info_ValueForKey( userinfo, "hl_xp" ) ) ) ) {
+			l.secondary = 0;
+			l.att[1] = l.camo[1] = 0;
+		}
 	}
-	cl->ps.stats[STAT_WEAPONS] = 1 << WP_KNIFE;
 	cl->ps.stats[STAT_PRIMARY] = bg_primaries[l.primary];
 	cl->ps.stats[STAT_SECONDARY] = bg_secondaries[l.secondary];
 	cl->ps.stats[STAT_PERK] = l.perk;
@@ -262,8 +270,7 @@ void GiveLoadout( gentity_t *ent ) {
 		if ( l.att[i] == ATT_EXTMAG ) {
 			reserve += reserve / 4;
 		}
-		cl->ps.stats[STAT_WEAPONS] |= 1 << weapon;
-		cl->ps.ammo[weapon] = BG_MagSize( weapon, l.att[i] );
+		cl->ps.ammo[i ? HL_CLIP_SEC : HL_CLIP_PRI] = BG_MagSize( weapon, l.att[i] );
 		cl->ps.stats[i ? STAT_RESERVE_SEC : STAT_RESERVE_PRI] = reserve;
 	}
 	cl->ps.stats[STAT_GRENADES] = l.perk == PERK_BANDOLIER ? 4 : 2;

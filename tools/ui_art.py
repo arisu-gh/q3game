@@ -239,7 +239,8 @@ def build(root, font_header):
     fonts(font_header)
     misc()
     icons()
-    for w in ('knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum'):
+    for w in ('knife', 'ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol', 'magnum',
+              'ak', 'fal', 'uzi', 'p90', 'aa12', 'dragunov', 'barrett', 'rpd', 'glock', 'deagle', 'rpg'):
         weapon_picture(w)
         # in ATT_ order, so the menu can ask for w_<gun>_<n>
         for i, key in enumerate((None, 'dot', 'sil', 'grip', 'ext', 'acog', 'gl')):

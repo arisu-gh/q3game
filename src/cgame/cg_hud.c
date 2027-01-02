@@ -1,4 +1,12 @@
 #include "cg_local.h"
+
+// what the menus last saw bound to an action
+static const char *CG_KeyLabel( const char *cvar, const char *fallback ) {
+	char	buf[32];
+
+	trap_Cvar_VariableStringBuffer( cvar, buf, sizeof( buf ) );
+	return buf[0] ? va( "%s", buf ) : fallback;
+}
 #include "../shared/hl_draw.h"
 
 static int initialized;
@@ -158,7 +166,7 @@ static void Crosshair( void ) {
 	if ( ps->stats[STAT_HEALTH] <= 0 || w <= 0 || ps->persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
 		return;
 	}
-	if ( w == WP_SNIPER && cg.ads > 0.9f ) {
+	if ( ( bg_weapons[w].flags & WF_SCOPE ) && cg.ads > 0.9f ) {
 		Scope();
 		return;
 	}
@@ -170,7 +178,7 @@ static void Crosshair( void ) {
 		AcogReticle( cx, cy );
 		return;
 	}
-	if ( cg.ads > 0.35f || w == WP_SNIPER || ( ps->pm_flags & PMF_SPRINTING ) ) {
+	if ( cg.ads > 0.35f || ( bg_weapons[w].flags & WF_SCOPE ) || ( ps->pm_flags & PMF_SPRINTING ) ) {
 		return;
 	}
 	spread = BG_Spread( ps );
@@ -389,7 +397,7 @@ static void StatusBar( void ) {
 	Draw_Text( right, 403, 12, colText, bg_weapons[w].name, 2 );
 	mag = BG_MagSize( w, BG_Attachment( ps, w ) );
 	if ( mag ) {
-		clip = ps->ammo[w];
+		clip = *BG_Clip( (playerState_t *)ps, w );
 		reserve = w == ps->stats[STAT_PRIMARY] ? ps->stats[STAT_RESERVE_PRI] : ps->stats[STAT_RESERVE_SEC];
 		col = clip <= mag / 4 ? colRed : colWhite;
 		Draw_Head( right - 42, 417, 38, col, va( "%i", clip ), 2 );
@@ -409,12 +417,12 @@ static void StatusBar( void ) {
 		} else if ( !clip && !reserve ) {
 			Draw_Text( scr_w / 2, 266, 12, colRed, "NO AMMO", 1 );
 		} else if ( clip <= mag / 4 ) {
-			Draw_Text( scr_w / 2, 266, 11, colYellow, "[R] Reload", 1 );
+			Draw_Text( scr_w / 2, 266, 11, colYellow, va( "[%s] Reload", CG_KeyLabel( "hl_key_reload", "R" ) ), 1 );
 		}
 	}
 	if ( BG_Attachment( ps, w ) == ATT_LAUNCHER ) {
 		Draw_Text( right - 90, 424, 11, ps->ammo[HL_GL_AMMO] ? colYellow : colDim,
-			va( "[B] M203  x%i", ps->ammo[HL_GL_AMMO] ), 2 );
+			va( "[%s] M203  x%i", CG_KeyLabel( "hl_key_gl", "B" ), ps->ammo[HL_GL_AMMO] ), 2 );
 	}
 	if ( cgs.gametype != GT_GUNGAME ) {
 		for ( i = 0 ; i < ps->stats[STAT_GRENADES] ; i++ ) {
@@ -565,8 +573,8 @@ static void Streaks( void ) {
 			continue;
 		}
 		Draw_Grad( scr_w - 210, y - 2, 210, 17, colPanel, qtrue );
-		Draw_Text( scr_w - 20, y, 11, colWhite, va( "%s%s   [%i]", bg_streakNames[i],
-			cg.held[i] > 1 ? va( " x%i", cg.held[i] ) : "", 4 + i ), 2 );
+		Draw_Text( scr_w - 20, y, 11, colWhite, va( "%s%s   [%s]", bg_streakNames[i],
+			cg.held[i] > 1 ? va( " x%i", cg.held[i] ) : "", CG_KeyLabel( va( "hl_key_streak%i", i + 1 ), va( "%i", 4 + i ) ) ), 2 );
 		y -= 19;
 	}
 	for ( i = 0 ; i < NUM_STREAKS && cg.streak % STREAK_CYCLE >= bg_streakKills[i] ; i++ ) {
@@ -695,7 +703,7 @@ static void KillcamOverlay( void ) {
 	clientInfo_t	*ci = &cgs.clients[cg.kcKiller];
 	float			cx = scr_w / 2, w, left;
 
-	if ( cg.kcWeapon == WP_SNIPER && cg.kcAds > 0.9f ) {
+	if ( IS_HELD( cg.kcWeapon ) && ( bg_weapons[cg.kcWeapon].flags & WF_SCOPE ) && cg.kcAds > 0.9f ) {
 		Scope();
 	} else if ( cg.kcAds > 0.8f && cg.kcAtt == ATT_REDDOT ) {
 		Draw_Tinted( cx - 4, 236, 8, 8, media.dot, colWhite );
@@ -781,12 +789,21 @@ static void SndHud( void ) {
 		for ( i = 0 ; i < 2 ; i++ ) {
 			dx = cg.predicted.origin[0] - snd.sites[i][0];
 			dy = cg.predicted.origin[1] - snd.sites[i][1];
-			if ( dx * dx + dy * dy < 104 * 104 ) {
-				prompt = "Hold E / X to plant";
+			if ( fabs( dx ) < 104 && fabs( dy ) < 104 ) {
+				prompt = va( "Hold %s to plant", CG_KeyLabel( "hl_key_use", "E / X" ) );
+			}
+		}
+	} else if ( snd.state == SND_PLAY && attacking ) {
+		// standing on a site without the bomb: say why nothing happens
+		for ( i = 0 ; i < 2 ; i++ ) {
+			dx = cg.predicted.origin[0] - snd.sites[i][0];
+			dy = cg.predicted.origin[1] - snd.sites[i][1];
+			if ( fabs( dx ) < 104 && fabs( dy ) < 104 ) {
+				prompt = snd.hasBomb ? "Pick up the bomb to plant" : "A teammate has the bomb";
 			}
 		}
 	} else if ( snd.state == SND_PLANTED && !attacking && Distance( cg.predicted.origin, snd.bomb ) < 72 ) {
-		prompt = "Hold E / X to defuse";
+		prompt = va( "Hold %s to defuse", CG_KeyLabel( "hl_key_use", "E / X" ) );
 	}
 	if ( cg.progMsec > 0 ) {
 		f = (float)( cg.time - cg.progStart ) / cg.progMsec;

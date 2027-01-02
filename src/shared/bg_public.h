@@ -326,6 +326,18 @@ typedef enum {
 	WP_PISTOL,
 	WP_MAGNUM,
 	WP_GRENADE,
+	// the unlockable arsenal: append only, saved challenge progress is keyed by these numbers
+	WP_AK,
+	WP_FAL,
+	WP_UZI,
+	WP_P90,
+	WP_AA12,
+	WP_DRAGUNOV,
+	WP_BARRETT,
+	WP_RPD,
+	WP_GLOCK,
+	WP_DEAGLE,
+	WP_RPG,
 	WP_NUM_WEAPONS
 } weapon_t;
 
@@ -605,7 +617,8 @@ typedef enum {
 	MOD_TRIGGER_HURT,
 	MOD_NAIL,			// MOAB
 	MOD_CHAINGUN,		// under barrel launcher
-	MOD_GRAPPLE
+	MOD_GRAPPLE,
+	MOD_GUN = 32		// a gun kill is MOD_GUN + the weapon
 } meansOfDeath_t;
 
 

@@ -6,6 +6,8 @@ static localEnt_t	locals[MAX_LOCALS];
 static int			nextLocal;
 static mark_t		marks[MAX_MARKS];
 static int			nextMark;
+static struct { vec3_t origin; int time; float radius; }	blasts[8];
+static int			nextBlast;
 
 static localEnt_t *AllocLocal( int type, int msec ) {
 	localEnt_t	*le;
@@ -160,14 +162,14 @@ static void AddLocals( void ) {
 }
 
 static void Explosion( vec3_t origin, int size ) {
-	int			i;
+	int			i, n;
 	vec3_t		v, p, up, d;
-	float		dist;
+	float		dist, k, angle;
 
-	trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, media.explode );
 	VectorClear( v );
 	VectorSet( up, 0, 0, 1 );
 	if ( size && size < 120 ) {		// a small cannon shell
+		trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, media.explode );
 		Puff( origin, v, 14, 90, 0, 140, media.flash, 1, 0.9f, 0.7f, 1 );
 		for ( i = 0 ; i < 5 ; i++ ) {
 			VectorSet( v, crandom() * 70, crandom() * 70, random() * 90 );
@@ -177,26 +179,57 @@ static void Explosion( vec3_t origin, int size ) {
 		ImpactMark( media.scorch, origin, up, 20 );
 		return;
 	}
-	Puff( origin, v, 30, 260, 0, 180, media.flash, 1, 0.9f, 0.7f, 1 );
-	for ( i = 0 ; i < 14 ; i++ ) {
-		VectorSet( v, crandom() * 130, crandom() * 130, random() * 130 );
-		VectorMA( origin, 0.12f, v, p );
-		Puff( p, v, 16 + random() * 14, 40, 0, 250 + rand() % 250, media.fire, 1, 0.75f, 0.4f, 1 );
+	// everything scales with the size of the blast
+	k = ( size ? size : 300 ) / 320.0f;
+	if ( k < 0.8f ) k = 0.8f;
+	if ( k > 1.8f ) k = 1.8f;
+	trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, media.explode );
+	trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_ITEM, media.explode );
+
+	VectorCopy( origin, blasts[nextBlast].origin );
+	blasts[nextBlast].origin[2] += 40;
+	blasts[nextBlast].time = cg.time;
+	blasts[nextBlast].radius = 600 * k;
+	nextBlast = ( nextBlast + 1 ) % 8;
+
+	// white hot flash
+	VectorMA( origin, 24, up, p );
+	Puff( p, v, 60 * k, 520 * k, 0, 160, media.flash, 1, 0.95f, 0.8f, 1 );
+	Puff( p, v, 110 * k, 120 * k, 0, 260, media.flash, 0.8f, 0.5f, 0.2f, 1 );
+	// fireball
+	for ( i = 0 ; i < 26 ; i++ ) {
+		VectorSet( v, crandom() * 220 * k, crandom() * 220 * k, random() * 240 * k );
+		VectorMA( origin, 0.14f, v, p );
+		Puff( p, v, ( 22 + random() * 24 ) * k, 55 * k, -30, 300 + rand() % 420, media.fire, 1, 0.75f, 0.4f, 1 );
 	}
-	for ( i = 0 ; i < 12 ; i++ ) {
-		VectorSet( v, crandom() * 90, crandom() * 90, 20 + random() * 80 );
-		VectorMA( origin, 0.2f, v, p );
-		Puff( p, v, 18, 36, -10, 1100 + rand() % 900, media.smoke, 0.28f, 0.26f, 0.24f, 0.75f );
+	// a ring of dust thrown along the ground
+	for ( i = 0 ; i < 20 ; i++ ) {
+		angle = i * M_PI / 10;
+		VectorSet( v, cos( angle ) * 520 * k, sin( angle ) * 520 * k, 20 );
+		VectorMA( origin, 0.03f, v, p );
+		Puff( p, v, 14 * k, 80 * k, 0, 380 + rand() % 160, media.smoke, 0.55f, 0.5f, 0.42f, 0.6f );
 	}
-	for ( i = 0 ; i < 24 ; i++ ) {
-		VectorSet( v, crandom() * 450, crandom() * 450, random() * 500 );
-		Puff( origin, v, 1.6f, 0, 900, 500 + rand() % 400, media.spark, 1, 0.8f, 0.45f, 1 );
+	// a column of smoke that hangs around
+	for ( i = 0 ; i < 22 ; i++ ) {
+		VectorSet( v, crandom() * 70 * k, crandom() * 70 * k, 15 + random() * 150 * k );
+		VectorMA( origin, 0.25f, v, p );
+		Puff( p, v, 26 * k, 34 * k, -6, 1800 + rand() % 1800, media.smoke, 0.2f, 0.19f, 0.17f, 0.85f );
 	}
-	ImpactMark( media.scorch, origin, up, 56 );
+	// burning fragments and dirt
+	n = 60 * k;
+	for ( i = 0 ; i < n ; i++ ) {
+		VectorSet( v, crandom() * 700, crandom() * 700, random() * 750 );
+		Puff( origin, v, 1.5f + random() * 1.5f, 0, 900, 500 + rand() % 700, media.spark, 1, 0.75f, 0.35f, 1 );
+	}
+	for ( i = 0 ; i < 18 ; i++ ) {
+		VectorSet( v, crandom() * 320, crandom() * 320, 150 + random() * 420 );
+		Puff( origin, v, 2.5f + random() * 2.5f, 0, 900, 900 + rand() % 500, media.smoke, 0.12f, 0.1f, 0.08f, 1 );
+	}
+	ImpactMark( media.scorch, origin, up, 100 * k );
 	VectorSubtract( origin, cg.predicted.origin, d );
 	dist = VectorLength( d );
-	if ( dist < 700 ) {
-		cg.shake += ( 700 - dist ) / 700 * 4;
+	if ( dist < 1100 * k ) {
+		cg.shake += ( 1100 * k - dist ) / ( 1100 * k ) * 7;
 	}
 }
 
@@ -207,7 +240,81 @@ void CG_Tracer( const vec3_t start, const vec3_t end ) {
 	VectorCopy( end, le->vel );
 }
 
+#define NUM_FLAKES	600
+#define SNOW_BOX	700.0f
+
+static float Wrap( float v, float centre ) {
+	float	d;
+
+	d = v - centre;
+	d -= floor( d / SNOW_BOX + 0.5f ) * SNOW_BOX;
+	return centre + d;
+}
+
+// flakes live in world space and wrap round the viewer, so walking through them looks right
+static void AddSnow( void ) {
+	static vec3_t		seed[NUM_FLAKES];
+	static qboolean		seeded;
+	static int			open[NUM_FLAKES];
+	static int			frame;
+	refEntity_t			re;
+	vec3_t				p, top;
+	trace_t				tr;
+	float				t;
+	int					i;
+
+	if ( !seeded ) {
+		for ( i = 0 ; i < NUM_FLAKES ; i++ ) {
+			VectorSet( seed[i], random() * SNOW_BOX, random() * SNOW_BOX, random() * 360 );
+		}
+		seeded = qtrue;
+	}
+	frame++;
+	t = cg.time * 0.001f;
+	memset( &re, 0, sizeof( re ) );
+	re.reType = RT_SPRITE;
+	re.customShader = media.snow;
+	for ( i = 0 ; i < NUM_FLAKES ; i++ ) {
+		p[0] = Wrap( seed[i][0] + t * 22 + sin( t * 1.3f + i ) * 14, cg.refdef.vieworg[0] );
+		p[1] = Wrap( seed[i][1] + t * 9 + cos( t * 1.1f + i ) * 14, cg.refdef.vieworg[1] );
+		p[2] = seed[i][2] - t * ( 55 + ( i % 7 ) * 6 );
+		p[2] -= floor( p[2] / 360 ) * 360;
+		p[2] += cg.refdef.vieworg[2] - 130;
+		if ( p[2] < 4 ) {
+			continue;
+		}
+		// no snow indoors: look for sky above, a few flakes each frame
+		if ( ( i + frame ) % 6 == 0 ) {
+			VectorCopy( p, top );
+			top[2] = 1200;
+			trap_CM_BoxTrace( &tr, p, top, vec3_origin, vec3_origin, 0, MASK_SOLID );
+			open[i] = !tr.startsolid && ( tr.surfaceFlags & SURF_SKY );
+		}
+		if ( !open[i] ) {
+			continue;
+		}
+		VectorCopy( p, re.origin );
+		re.radius = 1.3f + ( i % 3 ) * 0.5f;
+		re.shaderRGBA[0] = re.shaderRGBA[1] = re.shaderRGBA[2] = 255;
+		re.shaderRGBA[3] = 220;
+		trap_R_AddRefEntityToScene( &re );
+	}
+}
+
 void CG_AddEffects( void ) {
+	int		i;
+	float	f;
+
+	if ( strstr( cgs.mapname, "railyard" ) ) {
+		AddSnow();
+	}
+
+	for ( i = 0 ; i < 8 ; i++ ) {
+		f = 1.0f - ( cg.time - blasts[i].time ) / 500.0f;
+		if ( blasts[i].time && f > 0 && f <= 1 ) {
+			trap_R_AddLightToScene( blasts[i].origin, blasts[i].radius * f, 1, 0.65f, 0.3f );
+		}
+	}
 	AddLocals();
 }
 
@@ -222,15 +329,11 @@ void CG_ClearEffects( void ) {
 // ---------------- events ----------------
 
 const char *CG_ModName( int mod ) {
+	if ( mod >= MOD_GUN && IS_GUN( mod - MOD_GUN ) ) {
+		return bg_weapons[mod - MOD_GUN].shortName;
+	}
 	switch ( mod ) {
 	case MOD_GAUNTLET: return "Knife";
-	case MOD_SHOTGUN: return "M870";
-	case MOD_RAILGUN: return "M24";
-	case MOD_PLASMA: return "MP5";
-	case MOD_BFG: return "M249";
-	case MOD_LIGHTNING: return "M9";
-	case MOD_ROCKET: return ".44";
-	case MOD_MACHINEGUN: return "M4";
 	case MOD_GRENADE_SPLASH: return "Frag";
 	case MOD_FALLING: return "fell";
 	case MOD_CHAINGUN: return "M203";
@@ -364,7 +467,7 @@ void CG_EntityEvent( centity_t *cent, int event, int parm, vec3_t origin ) {
 		trap_S_StartSound( NULL, es->number, CHAN_AUTO, media.land );
 		break;
 	case EV_FIRE_WEAPON:
-		if ( es->weapon > 0 && es->weapon < WP_GRENADE ) {
+		if ( IS_HELD( es->weapon ) ) {
 			if ( es->modelindex == ATT_SILENCER ) {
 				trap_S_StartSound( NULL, es->number, CHAN_WEAPON, media.silenced[es->weapon] );
 			} else {
@@ -434,14 +537,14 @@ void CG_PlayerEvent( int event, int parm ) {
 		trap_S_StartSound( NULL, num, CHAN_AUTO, media.land );
 		break;
 	case EV_FIRE_WEAPON:
-		if ( w > 0 && w < WP_GRENADE ) {
+		if ( IS_HELD( w ) ) {
 			if ( BG_Attachment( &cg.predicted, w ) == ATT_SILENCER ) {
 				trap_S_StartSound( NULL, num, CHAN_WEAPON, media.silenced[w] );
 			} else {
 				trap_S_StartSound( NULL, num, CHAN_WEAPON, media.fire_s[w] );
 				cg.muzzleTime = cg.time;
 			}
-			cg.kick += w == WP_SHOTGUN || w == WP_SNIPER || w == WP_MAGNUM ? 1.8f : 0.7f;
+			cg.kick += bg_weapons[w].kickPitch >= 1.8f ? 1.8f : 0.7f;
 			if ( cg.kick > 2.5f ) {
 				cg.kick = 2.5f;
 			}
@@ -654,7 +757,7 @@ void CG_AddSoldier( centity_t *cent ) {
 	}
 
 	w = es->weapon;
-	if ( !dead && w > 0 && w < WP_GRENADE ) {
+	if ( !dead && IS_HELD( w ) ) {
 		Attach( &part, torso.origin, torso.axis, 9.5f, -2.8f, 12.5f, pitch * 0.55f - 3, 0, 0 );
 		part.hModel = media.wweap[w];
 		part.customShader = CG_Gunship() ? media.thermal : 0;
@@ -779,6 +882,26 @@ static void AddEntities( void ) {
 				cent->muzzleTime = cg.time;
 				trap_S_StartLocalSound( media.jetPass, CHAN_AUTO );
 			}
+		} else if ( cent->currentState.eType == ET_MISSILE && cent->currentState.weapon == WP_RPG ) {
+			vec3_t	dir, tail, vel;
+
+			memset( &re, 0, sizeof( re ) );
+			re.hModel = media.rocket;
+			VectorCopy( cent->lerpOrigin, re.origin );
+			VectorNormalize2( cent->currentState.pos.trDelta, dir );
+			vectoangles( dir, angles );
+			AnglesToAxis( angles, re.axis );
+			re.renderfx = RF_MINLIGHT;
+			trap_R_AddRefEntityToScene( &re );
+			VectorMA( cent->lerpOrigin, -14, dir, tail );
+			if ( cg.time - cent->muzzleTime > 16 ) {
+				cent->muzzleTime = cg.time;
+				VectorSet( vel, crandom() * 12, crandom() * 12, crandom() * 12 );
+				Puff( tail, vel, 4, 22, -8, 900 + rand() % 400, media.smoke, 0.7f, 0.68f, 0.64f, 0.6f );
+				Puff( tail, vel, 7, -20, 0, 90, media.fire, 1, 0.7f, 0.35f, 1 );
+			}
+			trap_R_AddLightToScene( tail, 160, 1, 0.6f, 0.25f );
+			trap_S_AddLoopingSound( cent->currentState.number, cent->lerpOrigin, vec3_origin, media.rocketLoop );
 		} else if ( cent->currentState.eType == ET_MISSILE ) {
 			memset( &re, 0, sizeof( re ) );
 			re.hModel = media.nade;
@@ -947,7 +1070,7 @@ static void CalcView( void ) {
 	base = cg_fov.value < 60 ? 60 : cg_fov.value > 110 ? 110 : cg_fov.value;
 	w = ps->weapon;
 	left = base;
-	if ( w > 0 && w < WP_GRENADE ) {
+	if ( IS_HELD( w ) ) {
 		left = base + ( bg_weapons[w].adsFov * base / 90.0f - base ) * cg.ads;
 	}
 	// ease the wider sprinting view in and out
@@ -1006,11 +1129,11 @@ static void ViewWeapon( void ) {
 	w = ps->weapon;
 	VectorCopy( cg.refdef.vieworg, cg.muzzleWorld );
 	cg.muzzleWorld[2] -= 6;
-	if ( w <= 0 || w >= WP_GRENADE || ps->stats[STAT_HEALTH] <= 0 || ps->persistant[PERS_TEAM] == TEAM_SPECTATOR || CG_Gunship() ) {
+	if ( !IS_HELD( w ) || ps->stats[STAT_HEALTH] <= 0 || ps->persistant[PERS_TEAM] == TEAM_SPECTATOR || CG_Gunship() ) {
 		return;
 	}
 	att = BG_Attachment( ps, w );
-	if ( w == WP_SNIPER && cg.ads > 0.9f ) {
+	if ( ( bg_weapons[w].flags & WF_SCOPE ) && cg.ads > 0.9f ) {
 		return;		// looking through the scope
 	}
 	wd = &weaponData[w];
@@ -1103,7 +1226,7 @@ static void ViewWeapon( void ) {
 		memset( &flash, 0, sizeof( flash ) );
 		flash.reType = RT_SPRITE;
 		VectorMA( cg.muzzleWorld, 1.5f, gun.axis[0], flash.origin );
-		flash.radius = ( w == WP_SHOTGUN || w == WP_MAGNUM || w == WP_SNIPER ? 5.5f : 3.2f ) * ( 1 - a * 0.55f ) * ( 0.8f + random() * 0.4f );
+		flash.radius = ( bg_weapons[w].kickPitch >= 1.8f ? 5.5f : 3.2f ) * ( 1 - a * 0.55f ) * ( 0.8f + random() * 0.4f );
 		flash.rotation = rand() % 360;
 		flash.customShader = media.flash;
 		flash.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON;
@@ -1133,7 +1256,7 @@ void CG_DrawScene( void ) {
 	AddEntities();
 	AddMarks();
 	ViewWeapon();
-	AddLocals();
+	CG_AddEffects();
 	trap_S_Respatialize( cg.snap->ps.clientNum, cg.refdef.vieworg, cg.refdef.viewaxis, qfalse );
 	trap_R_RenderScene( &cg.refdef );
 }

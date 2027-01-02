@@ -17,25 +17,39 @@ const char *bg_streakNames[NUM_STREAKS] = { "Air Strike", "Attack Helicopter", "
 const int bg_streakKills[NUM_STREAKS] = { 5, 7, 11, 25 };
 
 // kills with a gun needed for each attachment, -1 where it does not fit
-static const int attKills[LAST_GUN - FIRST_GUN + 1][NUM_ATTACHMENTS] = {
+static const int attKills[WP_NUM_WEAPONS][NUM_ATTACHMENTS] = {
 //	  none dot  sil grip ext acog  gl
+	{ 0,   -1,  -1,  -1,  -1,  -1,  -1 },	// nothing
+	{ 0,   -1,  -1,  -1,  -1,  -1,  -1 },	// knife
 	{ 0,   10,  25,  -1,  50, 100,  75 },	// M4
 	{ 0,   10,  25,  -1,  50,  -1,  -1 },	// MP5
 	{ 0,   10,  -1,  25,  50,  -1,  -1 },	// M870
 	{ 0,   -1,  10,  -1,  25,  -1,  -1 },	// M24
 	{ 0,   10,  -1,  25,  50,  75,  -1 },	// M249
 	{ 0,   10,  25,  -1,  50,  -1,  -1 },	// M9
-	{ 0,   10,  -1,  -1,  -1,  -1,  -1 }	// .44
+	{ 0,   10,  -1,  -1,  -1,  -1,  -1 },	// .44
+	{ 0,   -1,  -1,  -1,  -1,  -1,  -1 },	// frag
+	{ 0,   10,  25,  -1,  50, 100,  75 },	// AK-47
+	{ 0,   10,  25,  -1,  50,  75,  -1 },	// FAL
+	{ 0,   10,  25,  -1,  50,  -1,  -1 },	// Uzi
+	{ 0,   10,  25,  -1,  50,  -1,  -1 },	// P90
+	{ 0,   10,  -1,  25,  50,  -1,  -1 },	// AA-12
+	{ 0,   -1,  10,  -1,  25,  -1,  -1 },	// Dragunov
+	{ 0,   -1,  -1,  -1,  15,  -1,  -1 },	// Barrett
+	{ 0,   10,  -1,  25,  50,  75,  -1 },	// RPD
+	{ 0,   -1,  10,  -1,  25,  -1,  -1 },	// Glock
+	{ 0,   10,  -1,  -1,  -1,  -1,  -1 },	// Deagle
+	{ 0,   -1,  -1,  -1,  -1,  -1,  -1 }	// RPG
 };
 
 int BG_AttachKills( int weapon, int att ) {
 	if ( att == ATT_NONE ) {
 		return 0;
 	}
-	if ( weapon < FIRST_GUN || weapon > LAST_GUN || att < 0 || att >= NUM_ATTACHMENTS ) {
+	if ( !IS_GUN( weapon ) || att < 0 || att >= NUM_ATTACHMENTS ) {
 		return -1;
 	}
-	return attKills[weapon - FIRST_GUN][att];
+	return attKills[weapon][att];
 }
 
 int BG_Attachment( const playerState_t *ps, int weapon ) {

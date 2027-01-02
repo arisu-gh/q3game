@@ -726,12 +726,14 @@ static void IN_GamepadMove( void )
 	int translatedAxes[MAX_JOYSTICK_AXIS];
 	qboolean translatedAxesSet[MAX_JOYSTICK_AXIS];
 	static keyNum_t sent[SDL_CONTROLLER_BUTTON_MAX];
-	qboolean menu;
+	qboolean menu, capture;
 
 	SDL_GameControllerUpdate();
 
 	menu = ( Key_GetCatcher() & KEYCATCH_UI ) != 0;
-	if( menu )
+	// HARDLINE: while a control is being rebound the buttons must arrive as themselves
+	capture = menu && Cvar_VariableIntegerValue( "ui_bindCapture" );
+	if( menu && !capture )
 		IN_GamepadCursor();
 
 	// check buttons
@@ -748,11 +750,11 @@ static void IN_GamepadMove( void )
 
 				if( sdlButton == SDL_CONTROLLER_BUTTON_START )
 					key = K_ESCAPE;
-				else if( menu && sdlButton == SDL_CONTROLLER_BUTTON_B )
+				else if( menu && !capture && sdlButton == SDL_CONTROLLER_BUTTON_B )
 					key = K_ESCAPE;
-				else if( menu && sdlButton == SDL_CONTROLLER_BUTTON_A )
+				else if( menu && !capture && sdlButton == SDL_CONTROLLER_BUTTON_A )
 					key = K_MOUSE1;
-				else if( menu && sdlButton >= SDL_CONTROLLER_BUTTON_DPAD_UP && sdlButton <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT )
+				else if( menu && !capture && sdlButton >= SDL_CONTROLLER_BUTTON_DPAD_UP && sdlButton <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT )
 					key = 0;
 				sent[ i ] = key;
 			}
